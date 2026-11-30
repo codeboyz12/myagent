@@ -2,10 +2,12 @@ import os
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Path
+from fastapi import FastAPI, File, HTTPException, Path, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 
 from app.embedding import embed_query
+from app.indexing import MAX_FILE_BYTES, index_uploaded_file
 
 app = FastAPI(title="MyAgent Vector Service")
 
@@ -53,6 +55,25 @@ async def health():
             status_code=503,
             detail="Cannot connect to Qdrant",
         ) from exc
+
+
+@app.post("/documents/upload")
+async def upload_document(file: UploadFile = File(...)):
+    filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not filename:
+        raise HTTPException(status_code=422, detail="Choose a file to upload.")
+    contents = await file.read(MAX_FILE_BYTES + 1)
+    if len(contents) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="Each file must be 20 MB or smaller.")
+    try:
+        result = await run_in_threadpool(index_uploaded_file, filename, contents)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Could not connect to the vector database.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"filename": filename, **result}
 
 
 @app.post("/retrieve", response_model=RetrieveResponse)

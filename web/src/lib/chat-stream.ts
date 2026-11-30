@@ -2,8 +2,37 @@ import {
   createUIMessageStream,
   createUIMessageStreamResponse,
 } from "ai";
-import type { ToolActivity } from "@/lib/chat-shape";
+import { z } from "zod";
+import { toolActivitySchema, type ToolActivity } from "@/lib/chat-shape";
 import { randomUUID } from "@/lib/uuid";
+
+export const backendStreamEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("text_delta"), delta: z.string() }),
+  z.object({ type: z.literal("tool_activity"), activity: toolActivitySchema }),
+  z.object({
+    type: z.literal("complete"),
+    response: z.string(),
+    tool_events: z.array(toolActivitySchema).default([]),
+    usage: z.object({
+      input_tokens: z.number().int().nonnegative(),
+      output_tokens: z.number().int().nonnegative(),
+      tokens_per_second: z.number().nonnegative(),
+    }).optional(),
+  }),
+  z.object({ type: z.literal("error"), detail: z.string() }),
+]);
+
+export function parseBackendStreamEvent(line: string) {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(line);
+  } catch {
+    throw new Error("The myagent service returned an invalid stream event.");
+  }
+  const result = backendStreamEventSchema.safeParse(payload);
+  if (!result.success) throw new Error("The myagent service returned an invalid stream event.");
+  return result.data;
+}
 
 export function completedAnswerStream(
   answer: string,

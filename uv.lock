@@ -532,6 +532,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "mcp" },
     { name = "python-dotenv" },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 
@@ -548,6 +549,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.162.2" },
     { name = "mcp", specifier = ">=1.26,<2" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
+    { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
 

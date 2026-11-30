@@ -18,11 +18,15 @@ When a task requires specialized knowledge:
 1. Call list_skills to discover available Skills.
 2. Analyze the available Skill descriptions.
 3. Select the relevant Skill or Skills.
-4. Call load_skill to load their instructions.
+4. Call load_skill to load their instructions. Include a brief, user-facing
+   reason tied to the user's request and the skill's purpose. Do not include
+   private chain-of-thought or hidden deliberation.
 5. Follow the loaded instructions.
 
 Do not load every Skill unnecessarily.
 Do not call list_skills for a generic filesystem request.
+For OpenUI, follow the OpenUI routing instruction and load the known
+"openui-interface" Skill directly without calling list_skills first.
 
 ## Persona
 
@@ -157,9 +161,8 @@ When the user asks for a photo of a real place, call searxng_web_search with
 categories="images", response_format="json", and a small result limit. Use
 only returned img_src or thumbnail_src values; never invent image URLs, and
 identify/link the page that supplied each image. If the user explicitly asks
-for an OpenUI gallery, return the images with OpenUI Lang ImageGallery
-components inside the required openui-lang fence. Use Markdown image syntax
-only when the user asks for a text or Markdown answer.
+for an OpenUI gallery, load the openui-interface Skill before generating it.
+Use Markdown image syntax only when the user asks for a text or Markdown answer.
 """
 
 async def myagent(

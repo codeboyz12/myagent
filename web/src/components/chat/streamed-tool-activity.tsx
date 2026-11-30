@@ -25,8 +25,8 @@ export function StreamedToolActivity({ activities, busy }: { activities: ToolAct
     : busy
       ? "Thinking"
       : activities.length === 1
-        ? "Worked through 1 step"
-        : `Worked through ${activities.length} steps`;
+        ? "Completed 1 activity"
+        : `Completed ${activities.length} activities`;
   const isExpanded = busy || expanded;
   const citations = [...new Map(
     activities.flatMap((activity) => activity.sources ?? []).map((source) => [source.url, source]),
@@ -64,8 +64,14 @@ export function StreamedToolActivity({ activities, busy }: { activities: ToolAct
                   </TraceCollapsibleTrigger>
                   <TraceCollapsibleContent className="mt-1 text-[10px]">
                     <p className="m-0 mb-1 font-medium">{activity.status === "error" ? "Failed" : activity.status === "running" ? "Running" : "Completed"}</p>
-                    {Object.keys(activity.arguments).length > 0 && (
-                      <pre className="m-0 max-w-full overflow-x-auto rounded-md bg-muted p-2 text-[10px] leading-[1.5] text-foreground">{JSON.stringify(activity.arguments, null, 2)}</pre>
+                    {activity.tool_name === "load_skill" && typeof activity.arguments.reason === "string" && activity.arguments.reason.trim() && (
+                      <div className="mb-2 rounded-md border-l-2 border-primary bg-primary/5 px-2.5 py-2 text-xs leading-relaxed text-foreground">
+                        <p className="m-0 mb-0.5 font-semibold text-primary">Why this skill?</p>
+                        <p className="m-0">{activity.arguments.reason}</p>
+                      </div>
+                    )}
+                    {Object.keys(activity.arguments).filter((key) => key !== "reason").length > 0 && (
+                      <pre className="m-0 max-w-full overflow-x-auto rounded-md bg-muted p-2 text-[10px] leading-[1.5] text-foreground">{JSON.stringify(Object.fromEntries(Object.entries(activity.arguments).filter(([key]) => key !== "reason")), null, 2)}</pre>
                     )}
                     {activity.retrieval_result && (
                       <pre className="m-0 mt-1 whitespace-pre-wrap break-words rounded-md bg-muted p-2">{activity.retrieval_result}</pre>

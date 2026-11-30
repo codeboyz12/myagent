@@ -74,6 +74,7 @@ function SessionChat({ sessionId }: { sessionId: string }) {
     useChatWorkspace();
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [historyError, setHistoryError] = useState("");
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const settings = useModelSettings();
   const requestSettings = settings.requestSettings;
   const sendFailed = useRef(false);
@@ -110,7 +111,7 @@ function SessionChat({ sessionId }: { sessionId: string }) {
         sendFailed.current = true;
       },
       onFinish: () => {
-        void refreshSessions();
+        void refreshSessions().catch(() => undefined);
       },
     });
 
@@ -126,6 +127,9 @@ function SessionChat({ sessionId }: { sessionId: string }) {
           router.replace("/chat");
           return;
         }
+        if (response.status === 409) {
+          throw new Error("This conversation is still running. Retry loading it after the current turn finishes.");
+        }
         if (!response.ok) throw new Error(await errorText(response));
 
         const history = sessionHistorySchema.safeParse(await response.json());
@@ -133,6 +137,7 @@ function SessionChat({ sessionId }: { sessionId: string }) {
           throw new Error("Could not read this conversation.");
         if (mounted) {
           setMessages(toUIMessages(history.data));
+          setHistoryError("");
           setHistoryLoaded(true);
         }
       })
@@ -149,7 +154,13 @@ function SessionChat({ sessionId }: { sessionId: string }) {
     return () => {
       mounted = false;
     };
-  }, [router, sessionId, setMessages]);
+  }, [historyAttempt, router, sessionId, setMessages]);
+
+  const retryHistory = useCallback(() => {
+    setHistoryError("");
+    setHistoryLoaded(false);
+    setHistoryAttempt((attempt) => attempt + 1);
+  }, []);
 
   const sendText = useCallback(
     async (text: string) => {
@@ -240,6 +251,13 @@ function SessionChat({ sessionId }: { sessionId: string }) {
           <Button
             className="p-[3px_0] border-0 bg-transparent text-muted-foreground text-[11px] underline cursor-pointer"
             variant="link"
+            onClick={retryHistory}
+          >
+            Retry loading
+          </Button>
+          <Button
+            className="p-[3px_0] border-0 bg-transparent text-muted-foreground text-[11px] underline cursor-pointer"
+            variant="link"
             onClick={() => router.replace("/chat")}
           >
             Back to conversations
@@ -288,7 +306,7 @@ function SessionChat({ sessionId }: { sessionId: string }) {
                 controls={settings.modelControls}
                 selections={settings.controlSelections}
                 onControlChange={settings.selectModelControl}
-                disabled={!settings.loaded || !settings.configured || busy}
+                disabled={!settings.loaded || !settings.configured || settings.selectionSaving || busy}
               />
             }
           />
