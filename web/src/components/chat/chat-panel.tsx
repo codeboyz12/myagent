@@ -104,6 +104,8 @@ function SessionChat({ sessionId }: { sessionId: string }) {
   );
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const rateLimitRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRetryText = useRef<string | null>(null);
 
   const { messages, sendMessage, regenerate, stop, status, error, setMessages, clearError } =
     useChat({
@@ -167,7 +169,12 @@ function SessionChat({ sessionId }: { sessionId: string }) {
   }, []);
 
   const sendText = useCallback(
-    async (text: string) => {
+    async (text: string): Promise<boolean> => {
+      if (rateLimitRetryRef.current) {
+        clearTimeout(rateLimitRetryRef.current);
+        rateLimitRetryRef.current = null;
+      }
+      pendingRetryText.current = text;
       sendFailed.current = false;
       clearError();
       await sendMessage({ text });
@@ -175,6 +182,33 @@ function SessionChat({ sessionId }: { sessionId: string }) {
     },
     [clearError, sendMessage],
   );
+
+  // Auto-retry countdown when backend signals RATE_LIMIT_RETRY.
+  useEffect(() => {
+    if (!error) return;
+    const match = error.message?.match(/^RATE_LIMIT_RETRY:(\d+)$/);
+    if (!match) return;
+    const delaySec = parseInt(match[1], 10);
+    const text = pendingRetryText.current;
+    if (!text) return;
+    let remaining = delaySec;
+    setStatusMessage(`Rate limit reached — retrying in ${remaining}s…`);
+    const tick = () => {
+      remaining -= 1;
+      if (remaining > 0) {
+        setStatusMessage(`Rate limit reached — retrying in ${remaining}s…`);
+        rateLimitRetryRef.current = setTimeout(tick, 1000);
+      } else {
+        setStatusMessage("Rate limit reached — retrying…");
+        void sendText(text);
+      }
+    };
+    rateLimitRetryRef.current = setTimeout(tick, 1000);
+    return () => {
+      if (rateLimitRetryRef.current) clearTimeout(rateLimitRetryRef.current);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
 
   const sendOpenUIAction = useCallback(
     (event: ActionEvent) => {

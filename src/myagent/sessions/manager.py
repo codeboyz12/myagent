@@ -541,21 +541,12 @@ class SessionManager:
                             summary_applied = True
                             continue
                         if is_rate_limit:
-                            if attempt < max_retries:
-                                wait = 2 ** attempt  # 1s, 2s, 4s
-                                logger.warning(
-                                    "Rate limit hit, retrying after %ds (attempt %d/%d)",
-                                    wait,
-                                    attempt + 1,
-                                    max_retries,
-                                    extra={"event": "rate_limit_retry", "session_id": session_id},
-                                )
-                                if on_status is not None:
-                                    on_status(f"Rate limit reached — retrying in {wait}s… (attempt {attempt + 1}/{max_retries})")
-                                await asyncio.sleep(wait)
-                                continue
+                            logger.warning(
+                                "Rate limit hit, surfacing to client for retry",
+                                extra={"event": "rate_limit_error", "session_id": session_id},
+                            )
                             raise RuntimeError(
-                                "Rate limit reached. Please wait a moment and try again."
+                                "RATE_LIMIT_RETRY:2"
                             ) from exc
                         # Unwrap ExceptionGroup so callers receive a plain Exception.
                         if isinstance(exc, ExceptionGroup):
