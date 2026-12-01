@@ -20,6 +20,7 @@ export const backendStreamEventSchema = z.discriminatedUnion("type", [
     }).optional(),
   }),
   z.object({ type: z.literal("error"), detail: z.string() }),
+  z.object({ type: z.literal("status_update"), message: z.string() }),
 ]);
 
 export function parseBackendStreamEvent(line: string) {

@@ -84,6 +84,8 @@ export async function POST(request: Request): Promise<Response> {
               writer.write({ type: "text-delta", id: textId, delta: event.response });
             }
             if (event.usage) writer.write({ type: "data-turn-usage", data: event.usage });
+          } else if (event.type === "status_update") {
+            writer.write({ type: "data-status-update", data: { message: event.message } });
           } else {
             finishReason = "error";
             writer.write({ type: "error", errorText: event.detail });

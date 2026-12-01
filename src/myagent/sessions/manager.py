@@ -240,6 +240,7 @@ class SessionManager:
         chatgpt_plan: bool = False,
         on_event: Callable[[ai.events.AgentEvent], None] | None = None,
         on_usage: Callable[[ai.Model, Any, int, str, str, str, int | None], None] | None = None,
+        on_status: Callable[[str], None] | None = None,
     ) -> str:
         state = self.load_session(session_id)
         request_id = request_id or uuid.uuid4().hex
@@ -534,6 +535,8 @@ class SessionManager:
                                 "Context too large, applying rolling summary",
                                 extra={"event": "rolling_summary_trigger", "session_id": session_id},
                             )
+                            if on_status is not None:
+                                on_status("Conversation is too long — compressing history and retrying…")
                             messages = await _summarize_history(selected_model, messages)
                             summary_applied = True
                             continue
@@ -547,6 +550,8 @@ class SessionManager:
                                     max_retries,
                                     extra={"event": "rate_limit_retry", "session_id": session_id},
                                 )
+                                if on_status is not None:
+                                    on_status(f"Rate limit reached — retrying in {wait}s… (attempt {attempt + 1}/{max_retries})")
                                 await asyncio.sleep(wait)
                                 continue
                             raise RuntimeError(

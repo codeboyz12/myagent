@@ -103,14 +103,18 @@ function SessionChat({ sessionId }: { sessionId: string }) {
     [requestSettings],
   );
 
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
   const { messages, sendMessage, regenerate, stop, status, error, setMessages, clearError } =
     useChat({
       id: sessionId,
       transport,
       onError: () => {
         sendFailed.current = true;
+        setStatusMessage(null);
       },
       onFinish: () => {
+        setStatusMessage(null);
         void refreshSessions().catch(() => undefined);
       },
     });
@@ -207,6 +211,20 @@ function SessionChat({ sessionId }: { sessionId: string }) {
   ]);
 
   const busy = status === "submitted" || status === "streaming";
+
+  useEffect(() => {
+    if (!busy) return;
+    const lastMsg = messages[messages.length - 1];
+    if (!lastMsg || lastMsg.role !== "assistant") return;
+    for (const part of [...lastMsg.parts].reverse() as { type: string; data?: unknown }[]) {
+      if (part.type === "data-status-update") {
+        const data = part.data as { message?: string } | undefined;
+        if (typeof data?.message === "string") setStatusMessage(data.message);
+        break;
+      }
+    }
+  }, [messages, busy]);
+
   const sessionTitle = sessions.find(
     (session) => session.session_id === sessionId,
   );
@@ -271,6 +289,13 @@ function SessionChat({ sessionId }: { sessionId: string }) {
             onOpenUIAction={sendOpenUIAction}
             onRegenerate={() => void regenerate()}
           />
+
+          {statusMessage && (
+            <Alert className="flex items-center gap-3 mt-3.5" variant="default">
+              <Spinner />
+              <AlertDescription>{statusMessage}</AlertDescription>
+            </Alert>
+          )}
 
           {error && (
             <Alert
