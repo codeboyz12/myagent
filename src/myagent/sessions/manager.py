@@ -437,8 +437,114 @@ class SessionManager:
                         on_usage(selected_model, None, active_invocation_index, turn_id, request_id, "error", elapsed)
                     raise
 
+            async def _summarize_history(
+                selected_model: ai.Model,
+                current_messages: list[Message],
+            ) -> list[Message]:
+                """Compress old conversation turns into a summary system message."""
+                system_msgs = [m for m in current_messages if m.role == "system"]
+                conv_msgs = [m for m in current_messages if m.role != "system"]
+                # Keep the last 4 turns (8 messages) verbatim; summarize the rest.
+                keep_count = min(8, len(conv_msgs))
+                to_summarize = conv_msgs[: len(conv_msgs) - keep_count]
+                recent = conv_msgs[len(conv_msgs) - keep_count :]
+
+                if not to_summarize:
+                    raise RuntimeError(
+                        "Conversation is too long for this model even after compression. "
+                        "Please start a new conversation."
+                    )
+
+                transcript = "\n".join(
+                    f"{m.role.upper()}: {m.text}" for m in to_summarize if m.text
+                )
+                summary_prompt = (
+                    "Summarize the following conversation excerpt concisely, "
+                    "preserving key facts, decisions, and context that may be needed "
+                    "to continue the conversation:\n\n" + transcript
+                )
+                logger.info(
+                    "Compressing %d messages into rolling summary",
+                    len(to_summarize),
+                    extra={"event": "rolling_summary", "session_id": session_id},
+                )
+                summary_agent = self._agent_factory(context)
+                summary_run = summary_agent.run(
+                    selected_model,
+                    [ai.user_message(summary_prompt)],
+                )
+                async with summary_run as s:
+                    async for _ in s:
+                        pass
+                    summary_text = str(s.output)
+
+                compressed_msg = ai.system_message(
+                    f"[Conversation summary — earlier context compressed]\n{summary_text}"
+                )
+                return [*system_msgs, compressed_msg, *recent]
+
+            async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
+                nonlocal messages
+                max_retries = 3
+                summary_applied = False
+                for attempt in range(max_retries + 1):
+                    try:
+                        return await run_with(selected_model)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        exc_text = str(exc).lower()
+                        is_rate_limit = (
+                            "429" in str(exc)
+                            or "rate limit" in exc_text
+                            or "rate_limit" in exc_text
+                            or "too many requests" in exc_text
+                        )
+                        is_too_large = (
+                            "413" in str(exc)
+                            or "request too large" in exc_text
+                            or "payload too large" in exc_text
+                            or "context_length_exceeded" in exc_text
+                            or "context length" in exc_text
+                            or "maximum context" in exc_text
+                            or ("token" in exc_text and "limit" in exc_text)
+                        )
+                        if is_too_large:
+                            if summary_applied:
+                                # Already compressed once; give up.
+                                raise RuntimeError(
+                                    "Conversation is too long for this model even after compression. "
+                                    "Please start a new conversation."
+                                ) from exc
+                            logger.info(
+                                "Context too large, applying rolling summary",
+                                extra={"event": "rolling_summary_trigger", "session_id": session_id},
+                            )
+                            messages = await _summarize_history(selected_model, messages)
+                            summary_applied = True
+                            continue
+                        if is_rate_limit:
+                            if attempt < max_retries:
+                                wait = 2 ** attempt  # 1s, 2s, 4s
+                                logger.warning(
+                                    "Rate limit hit, retrying after %ds (attempt %d/%d)",
+                                    wait,
+                                    attempt + 1,
+                                    max_retries,
+                                    extra={"event": "rate_limit_retry", "session_id": session_id},
+                                )
+                                await asyncio.sleep(wait)
+                                continue
+                            raise RuntimeError(
+                                "Rate limit reached. Please wait a moment and try again."
+                            ) from exc
+                        raise
+                raise RuntimeError("Unexpected retry exhaustion")
+
             try:
-                final_messages, assistant_text = await run_with(model)
+                final_messages, assistant_text = await run_with_retry(model)
+            except (RuntimeError, ValueError):
+                raise
             except Exception:
                 if fallback_model is None or provider_activity_seen:
                     raise
@@ -462,7 +568,7 @@ class SessionManager:
                         "fallback_model_id": fallback_model.id,
                     },
                 )
-                final_messages, assistant_text = await run_with(fallback_model)
+                final_messages, assistant_text = await run_with_retry(fallback_model)
 
             if regenerate_previous:
                 while len(final_messages) > 1 and final_messages[-2].role == "assistant":

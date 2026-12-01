@@ -480,6 +480,7 @@ class ScopedToolTests(unittest.TestCase):
                     "read_file",
                     "list_skills",
                     "load_skill",
+                    "retrieve_documents",
                     "get_persona",
                     "list_personas",
                     "update_persona",
@@ -530,6 +531,206 @@ class ScopedToolTests(unittest.TestCase):
                 "outside the allowed directory",
                 get_persona("linked", persona_dir=alice_dir),
             )
+
+
+class ContextTooLargeStream:
+    """Fake stream that raises a 413/context-length error on first use."""
+
+    def __init__(self, messages, *, fail_once=True):
+        self.messages = [*messages, ai.assistant_message("compressed answer")]
+        self.output = "compressed answer"
+        self._fail_once = fail_once
+        self._used = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def __aiter__(self):
+        if self._fail_once and not self._used:
+            self._used = True
+            raise Exception("413 request too large: context_length_exceeded")
+        yield ai.events.TextDelta(chunk="compressed answer")
+
+
+class SummaryCapturingAgent:
+    """Agent that records every messages list it receives and fails first call with 413."""
+
+    def __init__(self, context, calls: list, *, fail_first=True):
+        self.context = context
+        self.calls = calls
+        self.fail_first = fail_first
+        self._call_count = 0
+
+    def run(self, model, messages, **_kwargs):
+        self._call_count += 1
+        self.calls.append(list(messages))
+        if self.fail_first and self._call_count == 1:
+            return ContextTooLargeStream(messages, fail_once=True)
+        return FakeStream(messages)
+
+
+class RollingSummaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rolling_summary_compresses_and_retries(self):
+        """When context is too large, _summarize_history runs and the turn retries."""
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SQLiteSessionStore(Path(temporary) / "sessions.sqlite3")
+
+            # Phase 1: build up >8 conversation messages using a normal (non-failing) agent.
+            setup_manager = SessionManager(
+                store,
+                owner_id="alice",
+                data_dir=temporary,
+                workspace_root=temporary,
+                agent_factory=lambda ctx: FakeAgent(ctx),
+            )
+            session = setup_manager.create_session([ai.system_message("system")])
+            for i in range(5):
+                await setup_manager.run_turn(
+                    session.id,
+                    f"user turn {i}",
+                    SimpleNamespace(id="fake-model"),
+                    request_id=f"setup-{i}",
+                )
+
+            # Phase 2: replace the manager with one whose agent fails first with 413.
+            agent_calls: list[list] = []
+            call_count = [0]
+
+            def make_agent(context):
+                call_count[0] += 1
+                fail_first = call_count[0] == 1
+                return SummaryCapturingAgent(context, agent_calls, fail_first=fail_first)
+
+            manager = SessionManager(
+                store,
+                owner_id="alice",
+                data_dir=temporary,
+                workspace_root=temporary,
+                agent_factory=make_agent,
+            )
+
+            # This turn triggers 413 → rolling summary → retry → success.
+            result = await manager.run_turn(
+                session.id,
+                "new question after long history",
+                SimpleNamespace(id="fake-model"),
+                request_id="rolling-test-final",
+            )
+            self.assertIsNotNone(result)
+            # At least 2 agent runs: original (failed) + summary + compressed retry
+            self.assertGreaterEqual(call_count[0], 2)
+
+    async def test_rate_limit_retries_with_backoff(self):
+        """429 errors trigger up to 3 retries with backoff before giving up."""
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SQLiteSessionStore(Path(temporary) / "sessions.sqlite3")
+            attempt_count = [0]
+
+            class RateLimitStream:
+                def __init__(self, messages):
+                    self.messages = messages
+                    self.output = ""
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, exc_type, exc, traceback):
+                    return False
+
+                async def __aiter__(self):
+                    attempt_count[0] += 1
+                    raise Exception("429 Too Many Requests: rate_limit_exceeded")
+                    # unreachable, satisfies type checker
+                    yield  # noqa: unreachable
+
+            class AlwaysRateLimitAgent:
+                def __init__(self, context):
+                    pass
+
+                def run(self, model, messages, **_kwargs):
+                    return RateLimitStream(messages)
+
+            manager = SessionManager(
+                store,
+                owner_id="alice",
+                data_dir=temporary,
+                workspace_root=temporary,
+                agent_factory=lambda ctx: AlwaysRateLimitAgent(ctx),
+            )
+            session = manager.create_session([])
+
+            # Patch sleep to avoid actual delays in tests.
+            import myagent.sessions.manager as mgr_module
+            original_sleep = asyncio.sleep
+
+            sleep_calls: list[float] = []
+
+            async def fast_sleep(delay: float):
+                sleep_calls.append(delay)
+
+            mgr_module.asyncio.sleep = fast_sleep  # type: ignore[attr-defined]
+            try:
+                with self.assertRaises(RuntimeError) as ctx:
+                    await manager.run_turn(
+                        session.id,
+                        "hello",
+                        SimpleNamespace(id="fake-model"),
+                        request_id="rate-limit-test",
+                    )
+            finally:
+                mgr_module.asyncio.sleep = original_sleep  # type: ignore[attr-defined]
+
+            self.assertIn("Rate limit reached", str(ctx.exception))
+            # Should have slept between retries (1s, 2s, 4s)
+            self.assertEqual(sleep_calls, [1, 2, 4])
+
+    async def test_413_raises_friendly_error(self):
+        """413 error surfaces as RuntimeError with a human-readable message."""
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SQLiteSessionStore(Path(temporary) / "sessions.sqlite3")
+
+            class AlwaysTooLargeStream:
+                def __init__(self, messages):
+                    self.messages = messages
+                    self.output = ""
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, exc_type, exc, traceback):
+                    return False
+
+                async def __aiter__(self):
+                    raise Exception("413 Payload Too Large: request too large")
+                    yield  # noqa: unreachable
+
+            class AlwaysTooLargeAgent:
+                def __init__(self, context):
+                    pass
+
+                def run(self, model, messages, **_kwargs):
+                    return AlwaysTooLargeStream(messages)
+
+            manager = SessionManager(
+                store,
+                owner_id="alice",
+                data_dir=temporary,
+                workspace_root=temporary,
+                agent_factory=lambda ctx: AlwaysTooLargeAgent(ctx),
+            )
+            session = manager.create_session([])
+
+            with self.assertRaises(RuntimeError) as ctx:
+                await manager.run_turn(
+                    session.id,
+                    "hi",
+                    SimpleNamespace(id="fake-model"),
+                    request_id="413-test",
+                )
+            self.assertIn("too long", str(ctx.exception).lower())
 
 
 if __name__ == "__main__":
