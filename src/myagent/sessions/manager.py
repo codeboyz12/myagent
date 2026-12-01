@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import ai
+import ai.errors
 from ai.models import InferenceRequestParams
 from ai.providers.openai import OpenAIParams
 from ai.types.messages import Message
@@ -483,6 +484,15 @@ class SessionManager:
                 )
                 return [*system_msgs, compressed_msg, *recent]
 
+            def _unwrap_exception(exc: BaseException) -> BaseException:
+                """Return the first leaf exception from an ExceptionGroup."""
+                if isinstance(exc, ExceptionGroup):
+                    for sub in exc.exceptions:
+                        leaf = _unwrap_exception(sub)
+                        if leaf is not sub or not isinstance(sub, ExceptionGroup):
+                            return leaf
+                return exc
+
             async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
                 nonlocal messages
                 max_retries = 3
@@ -492,26 +502,30 @@ class SessionManager:
                         return await run_with(selected_model)
                     except asyncio.CancelledError:
                         raise
-                    except Exception as exc:
-                        exc_text = str(exc).lower()
-                        is_rate_limit = (
-                            "429" in str(exc)
-                            or "rate limit" in exc_text
-                            or "rate_limit" in exc_text
-                            or "too many requests" in exc_text
-                        )
-                        is_too_large = (
-                            "413" in str(exc)
-                            or "request too large" in exc_text
-                            or "payload too large" in exc_text
-                            or "context_length_exceeded" in exc_text
-                            or "context length" in exc_text
-                            or "maximum context" in exc_text
-                            or ("token" in exc_text and "limit" in exc_text)
-                        )
+                    except BaseException as exc:
+                        root = _unwrap_exception(exc)
+                        is_rate_limit = isinstance(root, ai.errors.ProviderRateLimitError)
+                        is_too_large = isinstance(root, ai.errors.ProviderRequestTooLargeError)
+                        # Fallback: string-match for providers that don't use typed errors.
+                        if not is_rate_limit and not is_too_large:
+                            exc_text = str(root).lower()
+                            is_rate_limit = (
+                                "429" in str(root)
+                                or "rate limit" in exc_text
+                                or "rate_limit" in exc_text
+                                or "too many requests" in exc_text
+                            )
+                            is_too_large = (
+                                "413" in str(root)
+                                or "request too large" in exc_text
+                                or "payload too large" in exc_text
+                                or "context_length_exceeded" in exc_text
+                                or "context length" in exc_text
+                                or "maximum context" in exc_text
+                                or ("token" in exc_text and "limit" in exc_text)
+                            )
                         if is_too_large:
                             if summary_applied:
-                                # Already compressed once; give up.
                                 raise RuntimeError(
                                     "Conversation is too long for this model even after compression. "
                                     "Please start a new conversation."
@@ -538,6 +552,9 @@ class SessionManager:
                             raise RuntimeError(
                                 "Rate limit reached. Please wait a moment and try again."
                             ) from exc
+                        # Unwrap ExceptionGroup so callers receive a plain Exception.
+                        if isinstance(exc, ExceptionGroup):
+                            raise root from exc
                         raise
                 raise RuntimeError("Unexpected retry exhaustion")
 
