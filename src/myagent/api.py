@@ -2420,6 +2420,9 @@ def create_app(
                                 if activity is not None:
                                     queue.put_nowait({"type": "tool_activity", "activity": activity.model_dump()})
 
+                    def on_status(message: str) -> None:
+                        queue.put_nowait({"type": "status_update", "message": message})
+
                     async def run_turn() -> None:
                         try:
                             answer = await manager.run_turn(
@@ -2435,6 +2438,7 @@ def create_app(
                                 chatgpt_plan=uses_chatgpt_plan,
                                 on_event=on_event,
                                 on_usage=capture_usage,
+                                on_status=on_status,
                             )
                             queue.put_nowait({
                                 "type": "complete",
