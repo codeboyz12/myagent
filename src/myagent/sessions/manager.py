@@ -452,10 +452,8 @@ class SessionManager:
                 recent = conv_msgs[len(conv_msgs) - keep :]
 
                 if not to_summarize:
-                    raise RuntimeError(
-                        "Conversation is too long for this model. "
-                        "Please start a new conversation."
-                    )
+                    # Nothing left to summarize — just return system msgs + last message.
+                    return [*system_msgs, *recent[-1:]]
 
                 transcript = "\n".join(
                     f"{m.role.upper()}: {m.text}" for m in to_summarize if m.text
@@ -500,23 +498,28 @@ class SessionManager:
                 is_rl = isinstance(root, ai.errors.ProviderRateLimitError)
                 is_tl = isinstance(root, ai.errors.ProviderRequestTooLargeError)
                 if not is_rl and not is_tl:
-                    t = str(root).lower()
+                    s = str(root)
+                    t = s.lower()
+                    # Rate-limit check must be evaluated first and is exclusive —
+                    # Groq ITPM errors contain "token" + "limit" but are 429s not 413s.
                     is_rl = (
-                        "429" in str(root) or "rate limit" in t
+                        "429" in s or "rate limit" in t
                         or "rate_limit" in t or "too many requests" in t
+                        or "tokens per minute" in t or "itpm" in t
                     )
-                    is_tl = (
-                        "413" in str(root) or "request too large" in t
-                        or "payload too large" in t or "context_length_exceeded" in t
-                        or "context length" in t or "maximum context" in t
-                        or ("token" in t and "limit" in t)
-                    )
+                    # Only classify as context-too-large when rate-limit didn't match.
+                    if not is_rl:
+                        is_tl = (
+                            "413" in s or "request too large" in t
+                            or "payload too large" in t or "context_length_exceeded" in t
+                            or "context length" in t or "maximum context" in t
+                        )
                 return is_rl, is_tl
 
             async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
                 nonlocal messages
                 # Keep counts to try in sequence when context is too large.
-                compression_schedule = [4, 2]
+                compression_schedule = [4, 2, 1]
                 compression_round = 0
                 for attempt in range(8):  # generous upper bound
                     try:
@@ -547,6 +550,16 @@ class SessionManager:
                             messages = await _summarize_history(
                                 selected_model, messages, keep_count=keep
                             )
+                            # Wait for the ITPM window to reset before retrying.
+                            # The summary call consumed tokens in this minute; a 61s
+                            # pause ensures the next request lands in a fresh window.
+                            _ITPM_RESET_DELAY = 61
+                            for remaining in range(_ITPM_RESET_DELAY, 0, -1):
+                                if on_status is not None:
+                                    on_status(
+                                        f"History compressed — waiting for rate limit to reset ({remaining}s)…"
+                                    )
+                                await asyncio.sleep(1)
                             continue
                         if is_rate_limit:
                             logger.warning(
