@@ -493,28 +493,37 @@ class SessionManager:
                             return leaf
                 return exc
 
-            def _classify_exc(exc: BaseException) -> tuple[bool, bool]:
+            def _classify_exc(exc: BaseException) -> tuple[bool, bool, bool]:
+                """Return (is_rate_limit, is_too_large, is_daily_limit)."""
                 root = _unwrap_exception(exc)
                 is_rl = isinstance(root, ai.errors.ProviderRateLimitError)
                 is_tl = isinstance(root, ai.errors.ProviderRequestTooLargeError)
+                is_dl = False
                 if not is_rl and not is_tl:
                     s = str(root)
                     t = s.lower()
-                    # Rate-limit check must be evaluated first and is exclusive —
-                    # Groq ITPM errors contain "token" + "limit" but are 429s not 413s.
-                    is_rl = (
-                        "429" in s or "rate limit" in t
-                        or "rate_limit" in t or "too many requests" in t
-                        or "tokens per minute" in t or "itpm" in t
+                    # Daily/quota limits must be checked first — they're 429s but
+                    # retrying after 60s is pointless; surface a clear error instead.
+                    is_dl = (
+                        "tokens per day" in t or "daily" in t and "limit" in t
+                        or "tpd" in t or "quota" in t and "exceeded" in t
                     )
-                    # Only classify as context-too-large when rate-limit didn't match.
-                    if not is_rl:
+                    if not is_dl:
+                        # Rate-limit check must be evaluated before context-too-large —
+                        # Groq ITPM errors contain "token" + "limit" but are 429s not 413s.
+                        is_rl = (
+                            "429" in s or "rate limit" in t
+                            or "rate_limit" in t or "too many requests" in t
+                            or "tokens per minute" in t or "itpm" in t
+                        )
+                    # Only classify as context-too-large when neither rl nor dl matched.
+                    if not is_rl and not is_dl:
                         is_tl = (
                             "413" in s or "request too large" in t
                             or "payload too large" in t or "context_length_exceeded" in t
                             or "context length" in t or "maximum context" in t
                         )
-                return is_rl, is_tl
+                return is_rl, is_tl, is_dl
 
             async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
                 nonlocal messages
@@ -527,7 +536,19 @@ class SessionManager:
                     except asyncio.CancelledError:
                         raise
                     except BaseException as exc:
-                        is_rate_limit, is_too_large = _classify_exc(exc)
+                        is_rate_limit, is_too_large, is_daily_limit = _classify_exc(exc)
+                        if is_daily_limit:
+                            root_exc = _unwrap_exception(exc)
+                            logger.warning(
+                                "Daily token limit hit: %s: %s",
+                                type(root_exc).__name__,
+                                str(root_exc)[:300],
+                                extra={"event": "daily_limit_error", "session_id": session_id},
+                            )
+                            raise RuntimeError(
+                                "You've reached your provider's daily token limit. "
+                                "Please try again tomorrow or switch to a different model."
+                            ) from exc
                         if is_too_large:
                             if compression_round >= len(compression_schedule):
                                 raise RuntimeError(
@@ -562,11 +583,15 @@ class SessionManager:
                                 await asyncio.sleep(1)
                             continue
                         if is_rate_limit:
+                            root_exc = _unwrap_exception(exc)
                             logger.warning(
-                                "Rate limit hit, surfacing to client for retry",
+                                "Rate limit hit, surfacing to client for retry: %s: %s",
+                                type(root_exc).__name__,
+                                str(root_exc)[:300],
                                 extra={"event": "rate_limit_error", "session_id": session_id},
                             )
                             raise RuntimeError("RATE_LIMIT_RETRY:60") from exc
+
                         root = _unwrap_exception(exc)
                         if isinstance(exc, ExceptionGroup):
                             raise root from exc
