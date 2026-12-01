@@ -566,7 +566,7 @@ class SessionManager:
                                 "Rate limit hit, surfacing to client for retry",
                                 extra={"event": "rate_limit_error", "session_id": session_id},
                             )
-                            raise RuntimeError("RATE_LIMIT_RETRY:2") from exc
+                            raise RuntimeError("RATE_LIMIT_RETRY:60") from exc
                         root = _unwrap_exception(exc)
                         if isinstance(exc, ExceptionGroup):
                             raise root from exc
