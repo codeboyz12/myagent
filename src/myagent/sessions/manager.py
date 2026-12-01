@@ -442,18 +442,18 @@ class SessionManager:
             async def _summarize_history(
                 selected_model: ai.Model,
                 current_messages: list[Message],
+                keep_count: int = 4,
             ) -> list[Message]:
                 """Compress old conversation turns into a summary system message."""
                 system_msgs = [m for m in current_messages if m.role == "system"]
                 conv_msgs = [m for m in current_messages if m.role != "system"]
-                # Keep the last 4 turns (8 messages) verbatim; summarize the rest.
-                keep_count = min(8, len(conv_msgs))
-                to_summarize = conv_msgs[: len(conv_msgs) - keep_count]
-                recent = conv_msgs[len(conv_msgs) - keep_count :]
+                keep = min(keep_count, len(conv_msgs))
+                to_summarize = conv_msgs[: len(conv_msgs) - keep]
+                recent = conv_msgs[len(conv_msgs) - keep :]
 
                 if not to_summarize:
                     raise RuntimeError(
-                        "Conversation is too long for this model even after compression. "
+                        "Conversation is too long for this model. "
                         "Please start a new conversation."
                     )
 
@@ -466,8 +466,9 @@ class SessionManager:
                     "to continue the conversation:\n\n" + transcript
                 )
                 logger.info(
-                    "Compressing %d messages into rolling summary",
+                    "Compressing %d messages into rolling summary (keep=%d)",
                     len(to_summarize),
+                    keep,
                     extra={"event": "rolling_summary", "session_id": session_id},
                 )
                 summary_agent = self._agent_factory(context)
@@ -494,61 +495,66 @@ class SessionManager:
                             return leaf
                 return exc
 
+            def _classify_exc(exc: BaseException) -> tuple[bool, bool]:
+                root = _unwrap_exception(exc)
+                is_rl = isinstance(root, ai.errors.ProviderRateLimitError)
+                is_tl = isinstance(root, ai.errors.ProviderRequestTooLargeError)
+                if not is_rl and not is_tl:
+                    t = str(root).lower()
+                    is_rl = (
+                        "429" in str(root) or "rate limit" in t
+                        or "rate_limit" in t or "too many requests" in t
+                    )
+                    is_tl = (
+                        "413" in str(root) or "request too large" in t
+                        or "payload too large" in t or "context_length_exceeded" in t
+                        or "context length" in t or "maximum context" in t
+                        or ("token" in t and "limit" in t)
+                    )
+                return is_rl, is_tl
+
             async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
                 nonlocal messages
-                max_retries = 3
-                summary_applied = False
-                for attempt in range(max_retries + 1):
+                # Keep counts to try in sequence when context is too large.
+                compression_schedule = [4, 2]
+                compression_round = 0
+                for attempt in range(8):  # generous upper bound
                     try:
                         return await run_with(selected_model)
                     except asyncio.CancelledError:
                         raise
                     except BaseException as exc:
-                        root = _unwrap_exception(exc)
-                        is_rate_limit = isinstance(root, ai.errors.ProviderRateLimitError)
-                        is_too_large = isinstance(root, ai.errors.ProviderRequestTooLargeError)
-                        # Fallback: string-match for providers that don't use typed errors.
-                        if not is_rate_limit and not is_too_large:
-                            exc_text = str(root).lower()
-                            is_rate_limit = (
-                                "429" in str(root)
-                                or "rate limit" in exc_text
-                                or "rate_limit" in exc_text
-                                or "too many requests" in exc_text
-                            )
-                            is_too_large = (
-                                "413" in str(root)
-                                or "request too large" in exc_text
-                                or "payload too large" in exc_text
-                                or "context_length_exceeded" in exc_text
-                                or "context length" in exc_text
-                                or "maximum context" in exc_text
-                                or ("token" in exc_text and "limit" in exc_text)
-                            )
+                        is_rate_limit, is_too_large = _classify_exc(exc)
                         if is_too_large:
-                            if summary_applied:
+                            if compression_round >= len(compression_schedule):
                                 raise RuntimeError(
-                                    "Conversation is too long for this model even after compression. "
+                                    "Conversation is too long for this model. "
                                     "Please start a new conversation."
                                 ) from exc
+                            keep = compression_schedule[compression_round]
+                            compression_round += 1
                             logger.info(
-                                "Context too large, applying rolling summary",
+                                "Context too large, compression round %d (keep=%d)",
+                                compression_round, keep,
                                 extra={"event": "rolling_summary_trigger", "session_id": session_id},
                             )
                             if on_status is not None:
-                                on_status("Conversation is too long — compressing history and retrying…")
-                            messages = await _summarize_history(selected_model, messages)
-                            summary_applied = True
+                                on_status(
+                                    "Conversation is too long — compressing history and retrying…"
+                                    if compression_round == 1
+                                    else "Still too long — compressing further…"
+                                )
+                            messages = await _summarize_history(
+                                selected_model, messages, keep_count=keep
+                            )
                             continue
                         if is_rate_limit:
                             logger.warning(
                                 "Rate limit hit, surfacing to client for retry",
                                 extra={"event": "rate_limit_error", "session_id": session_id},
                             )
-                            raise RuntimeError(
-                                "RATE_LIMIT_RETRY:2"
-                            ) from exc
-                        # Unwrap ExceptionGroup so callers receive a plain Exception.
+                            raise RuntimeError("RATE_LIMIT_RETRY:2") from exc
+                        root = _unwrap_exception(exc)
                         if isinstance(exc, ExceptionGroup):
                             raise root from exc
                         raise

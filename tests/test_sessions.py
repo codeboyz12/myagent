@@ -683,9 +683,9 @@ class RollingSummaryTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 mgr_module.asyncio.sleep = original_sleep  # type: ignore[attr-defined]
 
-            self.assertIn("Rate limit reached", str(ctx.exception))
-            # Should have slept between retries (1s, 2s, 4s)
-            self.assertEqual(sleep_calls, [1, 2, 4])
+            # Backend now surfaces the sentinel immediately without sleeping.
+            self.assertIn("RATE_LIMIT_RETRY", str(ctx.exception))
+            self.assertEqual(sleep_calls, [])
 
     async def test_413_raises_friendly_error(self):
         """413 error surfaces as RuntimeError with a human-readable message."""
