@@ -35,8 +35,8 @@ const suggestedPrompts = [
   },
   {
     title: "Build a trip planner",
-    detail: "Turn a Kyoto visit into an interactive day-by-day plan.",
-    prompt: "Create an interactive three-day Kyoto trip planner with a day-by-day schedule and useful choices for temples, food, and travel pace.",
+    detail: "Turn a Nagano visit into an interactive day-by-day plan.",
+    prompt: "Create an interactive three-day Nagano trip planner with a day-by-day schedule and useful choices for Zenkoji, mountain scenery, local food, and travel pace.",
   },
   {
     title: "Visualize a dataset",
@@ -46,7 +46,7 @@ const suggestedPrompts = [
   {
     title: "Create a photo gallery",
     detail: "Find real images and arrange them in an interactive gallery.",
-    prompt: "Find real photos of Kyoto temples and create an OpenUI image gallery with accurate captions and source links.",
+    prompt: "Find real photos of Nagano temples and mountain scenery and create an OpenUI image gallery with accurate captions and source links.",
   },
 ];
 

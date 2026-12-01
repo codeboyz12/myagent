@@ -131,6 +131,9 @@ test("existing conversation streams a reply and renders multiple tool activities
       const stream = createUIMessageStream({
         execute: ({ writer }) => {
           writer.write({ type: "start" });
+          writer.write({ type: "text-start", id: "synthetic-before-tools" });
+          writer.write({ type: "text-delta", id: "synthetic-before-tools", delta: "Text before activities." });
+          writer.write({ type: "text-end", id: "synthetic-before-tools" });
           writer.write({
             type: "data-tool-activity",
             id: "synthetic-tool-call",
@@ -194,9 +197,14 @@ test("existing conversation streams a reply and renders multiple tool activities
   await expect(modelSelector).toBeFocused();
   expect(await modelSelector.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
   await page.keyboard.press("Tab");
+  const uploadButton = page.getByRole("button", { name: "Upload files to shared knowledge base" });
+  await expect(uploadButton).toBeFocused();
+  await page.keyboard.press("Tab");
   const sendButton = page.getByRole("button", { name: "Send message" });
   await expect(sendButton).toBeFocused();
   expect(await sendButton.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  await expect(uploadButton).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(modelSelector).toBeFocused();
   await page.keyboard.press("Shift+Tab");
@@ -209,11 +217,23 @@ test("existing conversation streams a reply and renders multiple tool activities
   ).toBeVisible();
   await expect(page.getByText("assistant reply", { exact: true })).toBeVisible();
   await expect(page.locator("pre code")).toContainText("const answer = 42;");
-  await expect(page.getByRole("button", { name: /Worked through 2 steps/ })).toBeVisible();
+  const beforeActivities = page.getByText("Text before activities.", { exact: true });
+  await expect(page.getByRole("button", { name: /Completed 2 activities/ })).toBeVisible();
   const listFilesActivity = page.getByRole("button", { name: /Workspace files listed/ });
   const readFileActivity = page.getByRole("button", { name: /Workspace file read/ });
   await expect(listFilesActivity).toBeVisible();
   await expect(readFileActivity).toBeVisible();
+  const reply = page.getByText("assistant reply", { exact: true });
+  const beforeOrderIsPreserved = await beforeActivities.evaluate(
+    (element, activity) => Boolean(element.compareDocumentPosition(activity as Node) & Node.DOCUMENT_POSITION_FOLLOWING),
+    await listFilesActivity.elementHandle(),
+  );
+  const afterOrderIsPreserved = await listFilesActivity.evaluate(
+    (element, text) => Boolean(element.compareDocumentPosition(text as Node) & Node.DOCUMENT_POSITION_FOLLOWING),
+    await reply.elementHandle(),
+  );
+  expect(beforeOrderIsPreserved).toBe(true);
+  expect(afterOrderIsPreserved).toBe(true);
   await listFilesActivity.focus();
   expect(await listFilesActivity.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
   await page.keyboard.press("Enter");

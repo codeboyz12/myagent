@@ -56,8 +56,8 @@ def get_agent_tools(context: ToolContext) -> list[ai.AgentTool]:
         return _run_tool(_list_skills, library=context.library.get("skills") if context.library else None)
 
     @ai.tool
-    async def load_skill(skill_name: str) -> str:
-        """Load the full SKILL.md instructions for a selected Skill."""
+    async def load_skill(skill_name: str, reason: str = "") -> str:
+        """Load a Skill and provide a brief user-facing reason for selecting it."""
         return _run_tool(_load_skill, skill_name=skill_name, library=context.library.get("skills") if context.library else None)
 
     @ai.tool

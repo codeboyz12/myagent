@@ -11,6 +11,7 @@ dependencies = [
     "httpx>=0.28.1",
     "mcp>=1.26,<2",
     "python-dotenv>=1.0.0",
+    "python-multipart>=0.0.20",
     "uvicorn>=0.54.0",
 ]
 
@@ -28,9 +29,6 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-myagent = ["prompt/*.txt"]
 
 [dependency-groups]
 dev = [

@@ -193,3 +193,38 @@ test("conversation history load failures are accessible and return to the conver
   await expect(page).toHaveURL(/\/chat$/);
   await expect(page.getByRole("region", { name: "Start a conversation" })).toBeVisible();
 });
+
+test("conversation history can be retried after the backend reports an active turn", async ({ page }) => {
+  const sessionId = "aa914943-a0cb-414c-a32f-54dd21fccb88";
+  let historyRequests = 0;
+  let retryAllowed = false;
+
+  await page.route("**/api/**", async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === "/api/sessions") {
+      await route.fulfill({ json: { sessions: [{ session_id: sessionId, created_at: "2026-11-12T00:00:00Z", updated_at: "2026-11-12T00:00:00Z", title: "Active conversation", last_turn_status: "running" }] } });
+    } else if (pathname === `/api/sessions/${sessionId}/messages`) {
+      historyRequests += 1;
+      if (!retryAllowed) {
+        await route.fulfill({ status: 409, json: { detail: "Session is busy" } });
+      } else {
+        await route.fulfill({ json: { session_id: sessionId, messages: [{ index: 0, role: "assistant", content: "Recovered saved history", tool_events: [] }] } });
+      }
+    } else if (pathname === "/api/model-settings") {
+      await route.fulfill({ json: { configured: true, base_url: "https://api.audit.invalid/v1", model_id: "audit-model", reasoning_effort: "default", api_key_configured: true, active_provider_id: "audit-provider", model_controls: [], model_control_selections: {} } });
+    } else if (pathname === "/api/model-providers") {
+      await route.fulfill({ json: { active_provider_id: "audit-provider", providers: [] } });
+    } else if (pathname === "/api/chatgpt-plan") {
+      await route.fulfill({ json: { connected: false, email: null, provider_id: null, enabled: false, manage_usage_url: "https://chatgpt.com/settings/usage" } });
+    } else {
+      await route.fulfill({ status: 404, json: { detail: "Not found" } });
+    }
+  });
+
+  await page.goto(`/chat/${sessionId}`);
+  await expect(page.getByText(/conversation is still running/i)).toBeVisible();
+  retryAllowed = true;
+  await page.getByRole("button", { name: "Retry loading" }).click();
+  await expect(page.getByText("Recovered saved history")).toBeVisible();
+  expect(historyRequests).toBeGreaterThanOrEqual(2);
+});

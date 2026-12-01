@@ -15,15 +15,15 @@ import asyncio
 import time
 import threading
 from datetime import UTC, date, datetime, time as datetime_time, timedelta
-from importlib.resources import files
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
 import ai
+import httpx
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -55,9 +55,11 @@ from myagent.tools import ToolContext
 from myagent.tools.mcp import MCPServerConfig, MCPToolAdapter, validate_mcp_url
 from myagent.tools.skills import _skill_dirs
 
-OPENUI_SYSTEM_PROMPT = (
-    files("myagent").joinpath("prompt/openui_system_prompt.txt").read_text(encoding="utf-8")
-)
+OPENUI_ROUTING_PROMPT = """
+Use OpenUI when the user asks for an interactive view or one clearly improves the answer.
+Before generating OpenUI, call load_skill with skill_name="openui-interface" and a brief user-facing reason. Do not call list_skills first for this known built-in skill.
+If the skill is disabled or cannot be loaded, answer in plain text or Markdown.
+""".strip()
 
 logger = logging.getLogger(__name__)
 load_dotenv()
@@ -69,6 +71,7 @@ SIGNIN_EMAIL_ATTEMPT_LIMIT = 10
 SIGNIN_WINDOW_SECONDS = 15 * 60
 MESSAGE_ATTEMPT_LIMIT = 30
 MESSAGE_WINDOW_SECONDS = 60
+VECTOR_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 
 
 class CreateMessageRequest(BaseModel):
@@ -279,6 +282,7 @@ class ToolActivity(BaseModel):
     status: Literal["running", "completed", "error"]
     sources: list[dict[str, str]] = Field(default_factory=list)
     images: list[dict[str, str]] = Field(default_factory=list)
+    retrieval_result: str | None = None
 
 
 class MessageResponse(BaseModel):
@@ -312,6 +316,9 @@ def _tool_activities(events: list[dict[str, Any]]) -> list[ToolActivity]:
             }
             if isinstance(completed_arguments, dict) and completed_arguments:
                 update["arguments"] = completed_arguments
+            retrieval_result = payload.get("retrieval_result")
+            if tool_name == "retrieve_documents" and isinstance(retrieval_result, str):
+                update["retrieval_result"] = retrieval_result
             sources = payload.get("sources")
             if isinstance(sources, list):
                 update["sources"] = [
@@ -2179,6 +2186,37 @@ def create_app(
             raise HTTPException(status_code=409, detail="Session is busy.") from error
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    @app.post("/vector/documents/upload")
+    async def upload_vector_document(
+        file: UploadFile = File(...),
+        owner_id: str = Depends(current_owner),
+    ) -> dict[str, Any]:
+        del owner_id  # Uploads enter the shared knowledge base for all users.
+        filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+        if not filename:
+            raise HTTPException(status_code=422, detail="Choose a file to upload.")
+        contents = await file.read(VECTOR_UPLOAD_MAX_BYTES + 1)
+        if len(contents) > VECTOR_UPLOAD_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Each file must be 20 MB or smaller.")
+
+        vector_url = os.getenv("VECTOR_SERVICE_URL", "http://localhost:8000").rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=300.0) as client:
+                response = await client.post(
+                    f"{vector_url}/documents/upload",
+                    files={"file": (filename, contents, file.content_type or "application/octet-stream")},
+                )
+        except httpx.RequestError as error:
+            raise HTTPException(status_code=503, detail="Vector service is unavailable.") from error
+
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail", "Could not index this file.")
+            except ValueError:
+                detail = "Could not index this file."
+            raise HTTPException(status_code=response.status_code, detail=str(detail))
+        return response.json()
+
     @app.post(
         "/sessions/{session_id}/messages",
         response_model=MessageResponse,
@@ -2393,7 +2431,7 @@ def create_app(
                                 reasoning_effort=reasoning_effort,
                                 provider_params=provider_params,
                                 base_system_instruction=agent_instruction_for(owner_id),
-                                system_instruction=None,
+                                system_instruction=OPENUI_ROUTING_PROMPT,
                                 chatgpt_plan=uses_chatgpt_plan,
                                 on_event=on_event,
                                 on_usage=capture_usage,
@@ -2461,7 +2499,7 @@ def create_app(
                 reasoning_effort=reasoning_effort,
                 provider_params=provider_params,
                 base_system_instruction=SYSTEM_PROMPT,
-                system_instruction=OPENUI_SYSTEM_PROMPT,
+                system_instruction=OPENUI_ROUTING_PROMPT,
                 chatgpt_plan=uses_chatgpt_plan,
                 on_usage=capture_usage,
             )

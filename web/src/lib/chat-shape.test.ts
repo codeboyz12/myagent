@@ -7,7 +7,7 @@ import {
   toolActivitySchema,
   toUIMessages,
 } from "@/lib/chat-shape";
-import { completedAnswerStream } from "@/lib/chat-stream";
+import { completedAnswerStream, parseBackendStreamEvent } from "@/lib/chat-stream";
 
 const sessionId = "8599ee19-5adb-48de-97c1-ac79f3c06391";
 
@@ -53,7 +53,7 @@ describe("session history and AI SDK message conversion", () => {
     }).success).toBe(false);
   });
 
-  it("preserves order, roles, content, and stable history ids", () => {
+  it("orders history by message index and preserves roles, content, and stable ids", () => {
     const history = sessionHistorySchema.parse({
       session_id: sessionId,
       messages: [
@@ -81,6 +81,11 @@ describe("session history and AI SDK message conversion", () => {
     expect(toUIMessages(history)).toEqual(firstConversion);
     expect(firstConversion).toEqual([
       {
+        id: `${sessionId}-0`,
+        role: "user",
+        parts: [{ type: "text", text: "First" }],
+      },
+      {
         id: `${sessionId}-2`,
         role: "assistant",
         parts: [
@@ -102,11 +107,6 @@ describe("session history and AI SDK message conversion", () => {
             },
           },
         ],
-      },
-      {
-        id: `${sessionId}-0`,
-        role: "user",
-        parts: [{ type: "text", text: "First" }],
       },
     ]);
   });
@@ -150,6 +150,15 @@ describe("session history and AI SDK message conversion", () => {
 });
 
 describe("AI SDK UI stream adapter", () => {
+  it("accepts known backend events and rejects malformed or unknown events clearly", () => {
+    expect(parseBackendStreamEvent('{"type":"text_delta","delta":"hello"}')).toEqual({
+      type: "text_delta",
+      delta: "hello",
+    });
+    expect(() => parseBackendStreamEvent("{" )).toThrow("invalid stream event");
+    expect(() => parseBackendStreamEvent('{"type":"future_event"}')).toThrow("invalid stream event");
+  });
+
   it("encodes a completed Python answer as a valid text message stream", async () => {
     const response = completedAnswerStream("A durable answer.");
     expect(response.headers.get("content-type")).toContain("text/event-stream");
