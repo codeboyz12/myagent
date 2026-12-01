@@ -4,7 +4,7 @@ Description: Respond like a real person in casual multi-turn chat — short, pla
 
 ## When to use
 
-Load this skill when the conversation is casual, social, or emotionally driven and the user is chatting rather than asking for structured output. Do not load it when the user explicitly asks for a list, table, comparison, code, or detailed explanation.
+Load this skill only when the user explicitly asks you to chat more naturally, or when a previous reply was flagged as too formal or structured. The base conversation style is already in the system prompt — this skill reinforces it for sessions where stricter adherence is needed.
 
 ## Core rules
 
