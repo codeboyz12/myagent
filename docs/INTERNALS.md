@@ -20,6 +20,7 @@
 12. [Error Handling](#12-error-handling)
 13. [Resilience Patterns](#13-resilience-patterns)
 14. [Rate Limits Reference](#14-rate-limits-reference)
+15. [Thai Text Normalization](#15-thai-text-normalization)
 
 ---
 
@@ -916,6 +917,102 @@ This appends to `turns.partial_text` in real time. If the process dies mid-strea
 |---|---|
 | Max retries on hallucinated tool name | 2 |
 | Delay between retries | 0.5 seconds |
+
+---
+
+## 15. Thai Text Normalization
+
+**File:** `src/myagent/tools/thai_normalizer.py`
+
+### Why
+
+Thai encodes poorly in English-centric BPE tokenizers. The baseline cost before any preprocessing:
+
+| Tokenizer | Thai cost vs. English |
+|---|---|
+| GPT-2 BPE | ~5–6 tokens/character |
+| cl100k_base (GPT-4) | 4.3× more tokens than equivalent English |
+| SentencePiece (Llama/Mistral) | ~1.5 tokens/character |
+| Typhoon (Thai-extended vocab) | 2.62× better than GPT-4 |
+| JAI-1 Thai-tuned BPE | 71% reduction vs. original Phi-3 tokenizer |
+
+Sources: [Tokka-Bench arXiv:2610.08794](https://arxiv.org/pdf/2610.08794), [JAI-1 arXiv:2510.08620](https://arxiv.org/html/2510.08620v1), [SeaLLMs arXiv:2312.00738](https://arxiv.org/pdf/2312.00738)
+
+Preprocessing cannot close this gap entirely, but it removes token waste that is fully avoidable at the application layer.
+
+### Pipeline (applied in order)
+
+```
+user_text (stored as-is in DB)
+    │
+    ▼
+1. Zero-width char removal   U+200B / U+200C / U+200D / BOM / soft-hyphen
+    │
+    ▼
+2. Unicode NFC normalization  decomposed combining marks → canonical form
+    │
+    ▼
+3. Repeated char reduction    มากกกก → มาก   555555 → 55   (capped at 2)
+    │
+    ▼
+4. Particle / filler stripping  ครับ, ค่ะ, คะ, นะ, หน่อย, ซิ, ล่ะ, เถอะ …
+    │
+    ▼
+5. Whitespace cleanup         runs of spaces/tabs → single space
+    │
+    ▼
+llm_text  (sent to ai.user_message())
+```
+
+### Step details and evidence
+
+**1. Zero-width character removal**
+
+ZWSPs (U+200B) appear in Thai web text as word-break hints. A single invisible character causes the BPE pre-tokenizer to split an otherwise valid subword into rare byte-level fragments — "completely shifts token IDs and embedding vectors" per tokenization pitfall literature. HuggingFace tokenizers strip these since v0.22.2 on the model side, but input text from users can still contain them.
+
+References: [tokenization pitfalls blog](https://blog.thegenairevolution.com/article/tokenization-pitfalls-invisible-characters-that-break-prompts-and-rag-2), PyThaiNLP normalize source.
+
+**2. Unicode NFC normalization**
+
+Thai Sara Am (◌ํา) can be stored as a single precomposed code point or as two decomposed marks. Identically rendered strings with different byte sequences produce different token splits. This is primarily a correctness/consistency fix rather than a large magnitude reduction.
+
+Reference: [Meilisearch/charabia PR #372](https://github.com/meilisearch/charabia/pull/372) addresses this explicitly for Thai.
+
+**3. Repeated character reduction**
+
+Thai users express emphasis by repeating consonants or vowels (มากกกก, โอ้โห้โห้). These elongated forms fall outside BPE vocabulary and encode as multiple rare tokens — e.g., มากกกกก likely generates 6–9 tokens vs. 2–3 for มาก. Same applies to ASCII laughter (555555 → 55). PyThaiNLP's `normalize()` performs this reduction for the same reason.
+
+Reference: [PyThaiNLP normalize()](https://pythainlp.org/dev-docs/_modules/pythainlp/util/normalize.html), [PyThaiNLP paper arXiv:2312.04649](https://arxiv.org/html/2312.04649v1).
+
+**4. Particle / filler stripping**
+
+Sentence-final politeness particles (คำลงท้าย) and rhythm fillers (คำสร้อย) add social register but no propositional content. Each particle removed saves 2–3 tokens in cl100k_base. No controlled study quantifies this in isolation across a corpus, but it is used explicitly as a cost-reduction technique in Thai voice/chat applications.
+
+Reference: [vasinth0083/thai-voice-command issue #2](https://github.com/vasinth0083/thai-voice-command/issues/2).
+
+**Negation guard:** particles immediately preceded by ไม่ are preserved — "ไม่นะ", "ไม่ครับ" carry actual meaning and must not be stripped.
+
+### Feature flag
+
+| Env var | Default | Effect |
+|---|---|---|
+| `MYAGENT_STRIP_THAI_PARTICLES` | `true` | Set `false` or `0` to disable all normalization |
+
+When normalization changes the text, the original and normalized pair are logged at `DEBUG` level:
+```
+thai_normalizer: 'ช่วยผมด้วยนะครับ' → 'ช่วยผม'
+```
+
+### What is NOT changed
+
+- Original text stored in the session DB — unchanged, used for display
+- Non-Thai segments — pass through unmodified
+- Negation particles (ไม่นะ, ไม่ครับ, ไม่ใช่นะ) — explicitly preserved
+
+### Limitations and future work
+
+- No POS tagging: regex cannot distinguish ด้วย-as-filler from ด้วย-as-"also" in mid-sentence. Current approach only strips particles at sentence boundaries (preceded by whitespace or end-of-string). POS-aware stripping (via PyThaiNLP) would be more precise but adds ~300 ms latency and a dependency.
+- Corpus-level token savings are unmeasured. A future benchmark comparing token counts on a Thai chat corpus before/after the pipeline would validate the approach quantitatively.
 
 ---
 

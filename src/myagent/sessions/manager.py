@@ -27,6 +27,8 @@ from myagent.sessions.store import (
     SessionSummary,
 )
 from myagent.tools import ToolContext, get_agent_tools
+from myagent.tools.thai_normalizer import is_enabled as _thai_strip_enabled
+from myagent.tools.thai_normalizer import normalize as _thai_normalize
 from myagent.tools.mcp import (
     MCP_SYSTEM_INSTRUCTIONS,
     MCPServerConfig,
@@ -113,6 +115,16 @@ def _tool_images(tool_name: str, arguments: Any, result: Any) -> list[dict[str, 
     }:
         return []
     return extract_image_results(_json_value(result))
+
+
+def _normalize_user_text(text: str) -> str:
+    """Normalize Thai text before sending to LLM if the feature flag is on."""
+    if not _thai_strip_enabled():
+        return text
+    normalized = _thai_normalize(text)
+    if normalized != text:
+        logger.debug("thai_normalizer: %r → %r", text, normalized)
+    return normalized
 
 
 class SessionManager:
@@ -291,7 +303,9 @@ class SessionManager:
             ),
             *([ai.system_message(system_instruction)] if system_instruction else []),
             *session_messages,
-            *([] if regenerate_previous else [ai.user_message(user_text)]),
+            *([] if regenerate_previous else [ai.user_message(
+                _normalize_user_text(user_text)
+            )]),
         ]
         session_scope = (
             hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24]
