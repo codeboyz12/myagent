@@ -28,7 +28,7 @@ from myagent.sessions.store import (
 )
 from myagent.tools import ToolContext, get_agent_tools
 from myagent.tools.thai_normalizer import is_enabled as _thai_strip_enabled
-from myagent.tools.thai_normalizer import strip_thai_particles
+from myagent.tools.thai_normalizer import normalize as _thai_normalize
 from myagent.tools.mcp import (
     MCP_SYSTEM_INSTRUCTIONS,
     MCPServerConfig,
@@ -118,10 +118,10 @@ def _tool_images(tool_name: str, arguments: Any, result: Any) -> list[dict[str, 
 
 
 def _normalize_user_text(text: str) -> str:
-    """Strip Thai particles before sending to LLM if the feature flag is on."""
+    """Normalize Thai text before sending to LLM if the feature flag is on."""
     if not _thai_strip_enabled():
         return text
-    normalized = strip_thai_particles(text)
+    normalized = _thai_normalize(text)
     if normalized != text:
         logger.debug("thai_normalizer: %r → %r", text, normalized)
     return normalized
