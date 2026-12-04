@@ -27,6 +27,10 @@ from myagent.sessions.store import (
     SessionSummary,
 )
 from myagent.tools import ToolContext, get_agent_tools
+from myagent.tools.injection_guard import (
+    injection_warning_prefix,
+    scan_user_message,
+)
 from myagent.tools.thai_normalizer import is_enabled as _thai_strip_enabled
 from myagent.tools.thai_normalizer import normalize as _thai_normalize
 from myagent.tools.mcp import (
@@ -295,6 +299,12 @@ class SessionManager:
             session_messages = [
                 message for message in state.messages if message.role != "system"
             ]
+        # Level 2 — scan for injection patterns in user input.
+        injection_patterns = [] if regenerate_previous else scan_user_message(user_text)
+        llm_user_text = _normalize_user_text(user_text)
+        if injection_patterns:
+            llm_user_text = injection_warning_prefix(injection_patterns) + "\n\n" + llm_user_text
+
         messages = [
             *(
                 [ai.system_message(base_system_instruction)]
@@ -303,9 +313,7 @@ class SessionManager:
             ),
             *([ai.system_message(system_instruction)] if system_instruction else []),
             *session_messages,
-            *([] if regenerate_previous else [ai.user_message(
-                _normalize_user_text(user_text)
-            )]),
+            *([] if regenerate_previous else [ai.user_message(llm_user_text)]),
         ]
         session_scope = (
             hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24]
