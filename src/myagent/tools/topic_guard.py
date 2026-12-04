@@ -46,9 +46,10 @@ class TopicGuardConfig:
 # ---------------------------------------------------------------------------
 
 _SHOE_OFF_TOPIC_PATTERNS: list[str] = [
-    # Coding / programming
+    # Coding / programming / AI & ML
     r"\b(code|coding|program|debug|function|variable|algorithm|compile|syntax|python|javascript|java|html|css|sql|api|git|github)\b",
-    r"(เขียนโค้ด|โปรแกรม|debugging|คอมไพล์|อัลกอริทึม)",
+    r"\b(attention|transformer|neural|gradient|backprop|epoch|embedding|tokenize|llm|gpt|bert|lstm|diffusion|machine.learning|deep.learning)\b",
+    r"(เขียนโค้ด|โปรแกรม|debugging|คอมไพล์|อัลกอริทึม|โมเดล AI|แมชชีนเลิร์นนิ่ง|โครงข่ายประสาท)",
     # Math
     r"\b(calculus|algebra|geometry|equation|derivative|integral|matrix|probability|statistics)\b",
     r"(สมการ|อนุพันธ์|อินทิกรัล|คณิตศาสตร์|เลขคณิต|แคลคูลัส|สถิติ|ความน่าจะเป็น)",
