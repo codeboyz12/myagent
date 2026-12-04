@@ -172,7 +172,7 @@ class LibraryItem(BaseModel):
     id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=2000)
-    content: str = Field(min_length=1, max_length=20000)
+    content: str = Field(min_length=1, max_length=100_000)
     enabled: bool = True
     built_in: bool = False
 
