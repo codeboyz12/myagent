@@ -39,6 +39,9 @@ The result is a full-stack agent framework with a FastAPI backend, Next.js chat 
 | 📚 | **RAG retrieval** — upload product sheets or reference docs; the agent queries them semantically mid-conversation |
 | 🔍 | **Private web search** — SearXNG runs locally; no queries leave to third-party APIs |
 | 🖼️ | **OpenUI interfaces** — interactive visual components generated inline when a UI beats a text answer |
+| 🇹🇭 | **Thai text normalization** — strips sentence-final particles and fillers, removes zero-width chars, NFC + repeat reduction before the LLM call |
+| 🛡️ | **Prompt injection guard** — three-layer defence: XML structural isolation for external content, heuristic scan on user input, tool argument validation |
+| 🚫 | **Topic guard** — two-layer pre-LLM filter (regex + BM25) rejects off-topic messages before the API call to save tokens |
 
 ---
 
@@ -113,6 +116,7 @@ The core design bet: instead of hardcoding every behavior into the system prompt
 | 🛡️ `objection-handling` | Surface and address concerns constructively, without dismissing them |
 | 💬 `human-chat` | Switch to a natural, concise conversational style for casual exchanges |
 | 🖼️ `openui-interface` | Generate interactive HTML/CSS/JS views inline when a visual component beats a text answer |
+| 👟 `shoe-sales` | Narrow-domain shoe sales advisor — discovery, recommendation, objection handling, with built-in scope boundary |
 
 Skills live in `skills/<name>/SKILL.md`. The agent discovers them via `list_skills` and loads them via `load_skill` — no hardcoded routing.
 
@@ -138,9 +142,9 @@ The LLM has access to these tools during every turn:
 
 ---
 
-## 🛡️ Resilience
+## 🛡️ Resilience & Safety
 
-One of the more interesting engineering problems was making the agent loop survive real-world provider failures gracefully:
+### Provider failures
 
 | Problem | Solution |
 |---|---|
@@ -149,6 +153,40 @@ One of the more interesting engineering problems was making the agent loop survi
 | **Daily token quota (TPD)** | Detected separately from TPM — surfaces a clear user-facing error with no retry loop |
 | **Tool name hallucination** | Model hallucinates invalid tool names from `<type>` syntax in skill content; auto-retry up to 2 times |
 | **ExceptionGroup wrapping** | AI SDK wraps errors in `ExceptionGroup` / `TaskGroup`; unwrapped recursively before classifying |
+
+### Prompt injection guard
+
+Three defence layers applied to every turn:
+
+| Layer | What it does |
+|---|---|
+| **Structural isolation** | RAG results and file reads wrapped in `<external-content>` XML tags — model treats them as data, not instructions |
+| **Input heuristics** | User message scanned for injection patterns (`ignore previous instructions`, `[SYSTEM]`, jailbreak personas, Thai-language variants); match prepends a security notice |
+| **Tool argument validation** | Skill names validated against an allowlist pattern before filesystem access — blocks path traversal and shell metacharacters |
+
+### Topic guard
+
+Pre-LLM filter for narrow-domain agents (e.g. shoe sales):
+
+| Layer | Latency | What it does |
+|---|---|---|
+| **Regex hard-block** | ~0 ms | Rejects clearly off-topic domains (coding, math, weather, politics) in Thai and English; shoe-context override prevents false positives |
+| **BM25 relevance score** | 1–3 ms | Scores message against ~40 on-topic corpus examples; rejects low-scoring messages |
+
+Off-topic messages return a canned redirect reply without any LLM API call.
+
+### Thai text normalization
+
+User input is normalized before reaching the LLM to reduce token count:
+
+| Step | What it removes |
+|---|---|
+| Zero-width char removal | U+200B/ZWJ/ZWNJ — invisible chars that fragment BPE subwords |
+| Unicode NFC | Decomposed combining marks → canonical form |
+| Repeat reduction | มากกกก → มาก, 555555 → 55 |
+| Particle stripping | ครับ, ค่ะ, นะ, หน่อย, ซิ — politeness particles with no semantic content |
+
+Toggle off with `MYAGENT_STRIP_THAI_PARTICLES=false` for debugging.
 
 ---
 
@@ -332,6 +370,9 @@ The project grew incrementally — each phase added a meaningful capability rath
 | 🐳 **Docker stack** | Compose with vector-service, Qdrant, SearXNG |
 | 📚 **RAG + persuasion skills** | Document upload, `retrieve_documents`, persuasion skill set |
 | 🛡️ **Resilience** | Rolling summary, 429/413 handling, ExceptionGroup unwrap, daily quota detection, tool validation retry |
+| 🇹🇭 **Thai normalization** | Particle stripping, NFC, repeat reduction, zero-width removal to reduce input tokens |
+| 🔒 **Prompt injection guard** | Three-layer defence: XML isolation, heuristic input scan, tool argument validation |
+| 🚫 **Topic guard** | Pre-LLM regex + BM25 filter; shoe-sales domain with built-in corpus |
 
 ### Notable bug fixes
 
@@ -344,6 +385,7 @@ The project grew incrementally — each phase added a meaningful capability rath
 | Rolling summary consumed tokens in the same ITPM window | Added 61s wait after compression before retrying |
 | Model hallucinates invalid tool names from `<type>` syntax in skills | Auto-retry up to 2 times on tool validation failure |
 | `LibraryItem` content capped at 20k — broke large built-in skills | Raised limit to 100k |
+| Thai `\b` word boundary mismatch — regex patterns failed on Thai Unicode | Removed `\b` from Thai patterns in topic guard and normalizer |
 
 ---
 
