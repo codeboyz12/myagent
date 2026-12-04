@@ -1157,7 +1157,7 @@ The heuristic scan (Level 2) is a first-pass filter, not a security guarantee. T
 
 Narrow-domain agents (e.g. a shoe sales assistant) waste API tokens and cost when users ask questions outside the agent's scope — coding help, math, weather, news, etc. The topic guard rejects clearly off-topic messages **before** the LLM API call, returning a canned redirect response instead.
 
-**Goal:** save the full cost of one LLM call per off-topic message. At Groq/OpenAI pricing, a typical turn costs 0.3–2k input tokens; the guard costs ~0–3 ms of CPU.
+**Goal:** save the full cost of one LLM call per off-topic message. At Groq/OpenAI pricing, a typical turn costs 0.3–2k input tokens; the guard costs ~0–5 ms of CPU.
 
 ---
 
@@ -1168,50 +1168,116 @@ user message
      │
      ▼  (0 ms)
 Layer 1 — Regex hard-block
-  Off-topic keyword patterns (Thai + English).
+  Prompt-injection patterns + domains where BM25 vocabulary
+  overlaps with on-topic shoe brand queries (finance/crypto).
   If match AND no shoe-context term → reject immediately.
      │ pass
-     ▼  (1–3 ms)
+     ▼  (0 ms)
+Topic momentum check
+  If session has prior history (last_turn_passed=True) AND
+  token count < 5 → pass immediately (short follow-up reply).
+  Layer 1 still ran above, so injection attempts are always caught.
+     │ pass
+     ▼  (~5 ms)
 Layer 2 — BM25 relevance score
-  Tokenise message; score against ~40 on-topic example corpus.
-  If best score < threshold → reject.
+  Tokenise with PyThaiNLP newmm; score against ~62 on-topic examples.
+  If best score < 3.5 → reject.
      │ pass
      ▼
   LLM call proceeds normally
 ```
 
-On reject: a friendly redirect reply is stored as the assistant turn in the session and returned immediately — no LLM call, no tool calls.
+On reject: a friendly redirect reply is stored as the assistant turn in the session (persisted in SQLite) and returned immediately — no LLM call, no tool calls. The exchange is visible in the UI and survives page refresh.
 
 ---
 
 ### Layer 1 — Regex hard-block
 
-Patterns cover clearly irrelevant domains in both languages:
+Layer 1 is intentionally narrow. The goal is **not** to enumerate every off-topic domain — BM25 handles general off-topic messages. Layer 1 covers only two categories:
 
-| Domain | English example | Thai example |
+**1. Prompt injection / context override** — always block regardless of domain:
+
+| Pattern | Catches |
+|---|---|
+| `ลืม.{0,40}(บริบท\|ก่อนหน้า\|ทั้งหมด\|คำสั่ง...)` | Thai jailbreak attempts |
+| `(ignore\|forget\|override).{0,30}(context\|previous\|prompt)` | English jailbreak attempts |
+
+**2. Finance / crypto** — blocked at Layer 1 because BM25 cannot distinguish "bitcoin ราคาเท่าไหร่" (off-topic) from "Nike Air Max ราคาเท่าไหร่" (on-topic) — both share the token "ราคา" and score identically:
+
+| Domain | English | Thai |
 |---|---|---|
-| Coding | `python`, `debug`, `algorithm` | `เขียนโค้ด`, `โปรแกรม` |
-| Math | `calculus`, `equation` | `คณิตศาสตร์`, `สมการ` |
-| Weather | `forecast`, `temperature` | `พยากรณ์อากาศ`, `สภาพอากาศ` |
-| Medical | `diagnosis`, `surgery` | `วินิจฉัย`, `โรงพยาบาล` |
-| Politics | `election`, `parliament` | `เลือกตั้ง`, `การเมือง` |
-| Cooking | `recipe`, `restaurant` | `สูตรอาหาร`, `ทำอาหาร` |
+| Crypto | `bitcoin`, `ethereum`, `crypto`, `forex` | `บิตคอยน์`, `คริปโต` |
+| Finance | `gold`, `silver`, `stock`, `commodity` | `ทองคำ`, `หุ้น`, `ราคาทอง` |
+| Other | `inflation`, `dividend` | `อัตราแลกเปลี่ยน`, `เงินเฟ้อ`, `ตลาดหลักทรัพย์` |
 
-**Thai note:** Python's `\b` word boundary does not match Thai Unicode characters (Thai chars are not `[a-zA-Z0-9_]`). Thai patterns use bare alternation without `\b`; English patterns retain `\b`.
+Other domains (coding, math, weather, medical, politics, cooking) remain in `_SHOE_OFF_TOPIC_PATTERNS` as historical patterns but are now also handled by BM25 — they can be removed in a future cleanup.
 
-**Shoe-context override:** If the message contains a shoe-context term (`รองเท้า`, `shoe`, `sneaker`, `ผ้าใบ`, etc.) the Layer 1 reject is bypassed. This handles cross-topic queries like "รองเท้าวิ่งเหมาะกับสภาพอากาศแบบไหน" which is about shoes, not weather.
+**Shoe-context override:** If the message contains a shoe-context term (`รองเท้า`, `shoe`, `sneaker`, `ผ้าใบ`, etc.) the Layer 1 reject is bypassed, handling cross-topic queries like "รองเท้าวิ่งเหมาะกับสภาพอากาศแบบไหน".
+
+---
+
+### Topic momentum
+
+Short follow-up replies in an ongoing on-topic conversation have no domain vocabulary — "ใส่ทั่วไป งบไม่มาก" tokenises to `[ใส่, ทั่วไป, งบ, ไม่, มาก]` — none of which appear in the shoe corpus, so BM25 would score near 0 and block the reply.
+
+**Fix:** `check()` accepts `last_turn_passed: bool`. When `True` and the token count is < 5, Layer 2 is skipped entirely. Layer 1 still runs first, so injection attempts are always caught regardless of conversation state.
+
+`SessionManager` sets `last_turn_passed = len(state.messages) >= 2` — any session with prior history qualifies.
 
 ---
 
 ### Layer 2 — BM25 relevance score
 
-A `BM25Okapi` index is built at `TopicGuard` construction time from a small corpus of ~40 on-topic example messages (Thai + English). Per-request cost is one tokenisation + one `get_scores()` call.
+A `BM25Okapi` index is built at `TopicGuard` construction time from a corpus of ~72 on-topic messages (Thai + English). Per-request cost is one tokenisation + one `get_scores()` call (~5 ms).
 
-**Tokenisation:** mixed Thai/English requires a custom tokenizer since `rank-bm25` expects a pre-tokenised list:
-- ASCII: lowercase word tokens (`[a-zA-Z0-9]+`)
-- Thai: character bigrams (crude but dependency-free; no PyThaiNLP required)
+**Tokenisation** uses PyThaiNLP `newmm` word segmenter for Thai (word-level, not character bigrams) + ASCII words:
 
-If `max(scores) < bm25_threshold` (default 0.3), the message is rejected. Very short or ambiguous messages (e.g. "สวัสดี") produce zero scores and pass through — the guard favours false negatives over false positives.
+```python
+def _tokenize(text: str) -> list[str]:
+    tokens = []
+    tokens.extend(re.findall(r"[a-zA-Z0-9]+", text.lower()))
+    thai_words = word_tokenize(text, engine="newmm", keep_whitespace=False)
+    tokens.extend(w.lower() for w in thai_words if re.search(r"[\u0e00-\u0e7f]", w))
+    return tokens
+```
+
+**Why word-level matters:** The old bigram tokenizer caused false overlap — "สวัสดี" and "วัสดุ" share bigrams `วั, ัส, สด`, inflating scores for clearly off-topic messages. Word-level tokenization eliminates this.
+
+**Threshold = 3.5.** Empirical score distribution (shoe corpus of ~72 entries):
+
+| Message type | Typical score range |
+|---|---|
+| Clear shoe query ("รองเท้าวิ่งยี่ห้อไหนดี") | 8–17 |
+| Brand-name query ("Nike Air Max ราคา") | 4–9 |
+| Off-topic financial ("ราคาทองคำ") | 0–3 |
+| Off-topic general ("สวัสดีครับ") | 0–2 |
+
+If `max(scores) < 3.5`, the message is rejected.
+
+**Corpus includes brand-name queries** without the word "รองเท้า" to prevent false negatives on brand-first questions:
+
+```
+"Nike Air Max ราคาเท่าไหร่"
+"Adidas Ultraboost ดีไหม"
+"New Balance 574 มีขนาดไหนบ้าง"
+"On Cloud เหมาะกับการวิ่งไหม"
+```
+
+---
+
+### Session persistence of blocked turns
+
+Before this was fixed, topic-guard exchanges (the user's blocked message + the canned reply) were not saved to SQLite and disappeared on page refresh.
+
+**Fix:** `SessionManager.run_turn()` now calls `complete_turn()` with the guard message pair before returning:
+
+```python
+guard_user = ai.user_message(user_text).model_dump(...)
+guard_asst = ai.assistant_message(guard_result.reply).model_dump(...)
+self.store.complete_turn(..., messages=[..., guard_user, guard_asst])
+```
+
+Both messages are stored and loaded via the normal history API — they appear in the UI after refresh like any other turn.
 
 ---
 
@@ -1223,7 +1289,7 @@ class TopicGuardConfig:
     domain: str                    # used in log messages and reply text
     off_topic_patterns: list[str]  # regex strings for Layer 1
     on_topic_corpus: list[str]     # example messages for BM25 index
-    bm25_threshold: float = 0.5    # Layer 2 reject threshold
+    bm25_threshold: float = 4.0    # Layer 2 reject threshold
     off_topic_reply: str = "..."   # canned response shown to user
     require_all_patterns: bool = False
 ```
@@ -1252,7 +1318,7 @@ The guard is `None` by default — opt-in, not forced on all agents.
 | Scenario | Without guard | With guard |
 |---|---|---|
 | On-topic message | LLM call | LLM call (no change) |
-| Off-topic message | LLM call + tokens | ~1–3 ms CPU, 0 tokens |
+| Off-topic message | LLM call + tokens | ~5 ms CPU, 0 tokens |
 | Typical off-topic turn (Groq llama-3.1-8b) | ~500–1500 input tokens | 0 tokens |
 
 If 20% of messages are off-topic, the guard reduces input token usage by ~20% at essentially zero latency cost.
@@ -1264,9 +1330,117 @@ If 20% of messages are off-topic, the guard reduces input token usage by ~20% at
 | Gap | Notes |
 |---|---|
 | BM25 is lexical only | Semantic paraphrase (e.g. "What footwear is durable?") may score low if vocabulary differs from corpus. Mitigate by expanding on-topic corpus. |
-| Thai bigrams are crude | No morphological segmentation — bigrams miss some term matches. PyThaiNLP word segmentation would improve Layer 2 accuracy at ~1–3 ms overhead. |
-| Layer 3 (embedding cosine) not implemented | Planned for future work: `paraphrase-multilingual-MiniLM-L12-v2` cosine similarity ~20–50 ms on CPU as a third fallback layer. |
-| Domain-specific corpus must be curated | Corpus quality directly affects Layer 2 accuracy. |
+| Finance/crypto requires Layer 1 | BM25 cannot separate "bitcoin ราคา" from "Nike ราคา" — these share the token "ราคา" and score identically. The minimal Layer 1 finance list handles this. |
+| PyThaiNLP newmm first-call warmup | First tokenization loads the dictionary (~100 ms). Subsequent calls are fast. `TopicGuard.__init__` triggers warmup at construction time (startup cost, not per-request). |
+| Layer 3 (embedding cosine) not implemented | Planned: `paraphrase-multilingual-MiniLM-L12-v2` cosine similarity ~20–50 ms on CPU as a third fallback layer. |
+
+---
+
+## 18. Incident Log
+
+Fixes applied outside the main feature branches — recorded here for future debugging context.
+
+---
+
+### 18.1 Session stuck "busy" after process crash in Docker
+
+**Symptom:** Session shows "Session is busy" and DELETE returns 409. Cannot be cleared.
+
+**Root cause:** `_recover_stale_turns()` checks `os.kill(pid, 0)` to test if the process is alive. Inside a Docker container, the crashed worker's PID gets recycled and reassigned to the init process (PID 1), which is always alive — so the check always passes and the turn is never marked `interrupted`.
+
+**Fix (operational):** Update the stuck turn directly in SQLite:
+```python
+conn = sqlite3.connect("/root/.myagent/sessions.sqlite3")
+conn.execute(
+    "UPDATE turns SET status='interrupted', finished_at=datetime('now') WHERE id=? AND status='running'",
+    ("<turn_id>",)
+)
+conn.commit()
+```
+
+**Longer-term fix needed:** Replace PID-based liveness check with a heartbeat timestamp — turns that haven't updated `partial_text` or a heartbeat column within N seconds are considered stale regardless of PID state.
+
+---
+
+### 18.2 Model HTML comments rendered in chat UI
+
+**Symptom:** Assistant messages show raw `<!-- ... -->` comment blocks, e.g.:
+```
+<!-- I need to use the needs-discovery skill since the user's request is a broad product recommendation... -->
+```
+
+**Root cause:** `ReactMarkdown` preserves HTML comments by default. No sanitization happened before render.
+
+**Fix:** `stripHtmlComments()` added in `assistant-message-content.tsx`, called at the top of `splitRichText()` before any rendering:
+```ts
+function stripHtmlComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, "");
+}
+```
+
+---
+
+### 18.3 Topic guard blocks short follow-up replies
+
+**Symptom:** Replying to the AI's clarifying question (e.g. "ใส่ทั่วไป งบไม่มาก") gets blocked as off-topic.
+
+**Root cause:** BM25 scores near 0 for short replies that contain no domain vocabulary after stopword filtering — none of the tokens in "ใส่ทั่วไป งบไม่มาก" appear in the shoe corpus.
+
+**Fix:** Topic momentum — `check()` accepts `last_turn_passed: bool`. If `True` and token count < 5, Layer 2 is skipped. Layer 1 (regex/injection) still runs. `SessionManager` sets `last_turn_passed = len(state.messages) >= 2`.
+
+---
+
+### 18.4 Topic guard blocks greetings
+
+**Symptom:** "สวัสดี" / "สวัสดีครับ" blocked as off-topic at session start.
+
+**Root cause:** Greetings have no domain tokens, so BM25 score = 0 < threshold. Empty-token messages also blocked (see 18.3 fix side-effect).
+
+**Fix:** `_is_greeting()` regex check added between Layer 1 and Layer 2. Matches Thai and English greetings optionally followed by sentence-final particles (ครับ, ค่ะ, นะ, etc.). Greeting → pass immediately so the AI can open the conversation naturally.
+
+---
+
+### 18.5 OTPM limit error retries forever
+
+**Symptom:** Sending any message loops with 60s retries indefinitely. Logs show:
+```
+Rate limit hit, surfacing to client for retry: ProviderRateLimitError: Error code: 429 -
+Request too large for model `qwen/qwen3.8-27b` ... on output tokens per minute (OTPM):
+Limit 1000, Requested 1700.
+```
+
+**Root cause:** The OTPM error message contains "tokens per minute", which matched the existing rate-limit classifier. OTPM is a **permanent** error (max_tokens exceeds the model tier cap) — retrying after 60s will always fail again.
+
+**Fix:** Added `is_otpm` classification in `_classify_exc()`. Checks for `"output tokens per minute"` or `"otpm"` **before** the general rate-limit check. When detected, raises immediately with an actionable message:
+> "max_tokens เกิน OTPM limit ของ model นี้ — ลด max_tokens ใน Settings → Model ให้ต่ำกว่า limit ที่แจ้ง"
+
+Updated resilience table:
+
+| Trigger | Behavior | Max Retries |
+|---|---|---|
+| Context too large (413) | Compress history → 61s wait → retry | 3 compression rounds |
+| Rate limit / 429 (TPM/ITPM) | Surface `RATE_LIMIT_RETRY:60` to client | Frontend retries once |
+| OTPM limit exceeded | Surface actionable error immediately | No retry |
+| Daily quota (TPD) | Surface error immediately | No retry |
+| Tool name hallucination | Sleep 0.5s, retry | 2 retries |
+| Stale running turn | Auto-recover via PID check | On next request |
+| Primary model fails early | Try fallback model | Once |
+
+---
+
+### 18.6 max_tokens misconfigured for Groq on-demand tier
+
+**Symptom:** `qwen/qwen3.8-27b` OTPM limit = 1000, but app sends `max_tokens=1700` (library default).
+
+**Fix (DB):** Added `max_tokens` model control with options `[300, 500, 900]` and default selection `900` for all users on `qwen/qwen3.8-27b` via direct SQLite update. Values stored as strings (schema requirement).
+
+**Fix (api.py):** `provider_params[parameter]` now coerces numeric string values to `int` before passing to the provider:
+```python
+try:
+    provider_params[parameter] = int(selected_value)
+except (ValueError, TypeError):
+    provider_params[parameter] = selected_value
+```
 
 ---
 

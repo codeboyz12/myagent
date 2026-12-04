@@ -301,7 +301,10 @@ class SessionManager:
 
         # Pre-LLM topic guard — reject off-topic messages without an API call.
         if self._topic_guard is not None and not regenerate_previous:
-            guard_result = self._topic_guard.check(user_text)
+            guard_result = self._topic_guard.check(
+                user_text,
+                last_turn_passed=len(state.messages) >= 2,
+            )
             if not guard_result.passed and guard_result.reply:
                 guard_user = ai.user_message(user_text).model_dump(mode="json", exclude_none=True)
                 guard_asst = ai.assistant_message(guard_result.reply).model_dump(mode="json", exclude_none=True)
@@ -552,6 +555,7 @@ class SessionManager:
                 is_rl = isinstance(root, ai.errors.ProviderRateLimitError)
                 is_tl = isinstance(root, ai.errors.ProviderRequestTooLargeError)
                 is_dl = False
+                is_otpm = False
                 if not is_rl and not is_tl:
                     s = str(root)
                     t = s.lower()
@@ -562,6 +566,12 @@ class SessionManager:
                         or "tpd" in t or "quota" in t and "exceeded" in t
                     )
                     if not is_dl:
+                        # OTPM (output tokens per minute) must be checked before the
+                        # general rate-limit path — the error also contains "tokens per
+                        # minute" but retrying is pointless because max_tokens is
+                        # permanently over the model's OTPM cap.
+                        is_otpm = "output tokens per minute" in t or "otpm" in t
+                    if not is_dl and not is_otpm:
                         # Rate-limit check must be evaluated before context-too-large —
                         # Groq ITPM errors contain "token" + "limit" but are 429s not 413s.
                         is_rl = (
@@ -576,7 +586,7 @@ class SessionManager:
                             or "payload too large" in t or "context_length_exceeded" in t
                             or "context length" in t or "maximum context" in t
                         )
-                return is_rl, is_tl, is_dl
+                return is_rl, is_tl, is_dl, is_otpm
 
             async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
                 nonlocal messages
@@ -607,7 +617,19 @@ class SessionManager:
                             )
                             await asyncio.sleep(0.5)
                             continue
-                        is_rate_limit, is_too_large, is_daily_limit = _classify_exc(exc)
+                        is_rate_limit, is_too_large, is_daily_limit, is_otpm_limit = _classify_exc(exc)
+                        if is_otpm_limit:
+                            root_exc = _unwrap_exception(exc)
+                            logger.warning(
+                                "OTPM limit exceeded: %s: %s",
+                                type(root_exc).__name__,
+                                str(root_exc)[:300],
+                                extra={"event": "otpm_limit_error", "session_id": session_id},
+                            )
+                            raise RuntimeError(
+                                "max_tokens เกิน OTPM limit ของ model นี้ — "
+                                "ลด max_tokens ใน Settings → Model ให้ต่ำกว่า limit ที่แจ้ง"
+                            ) from exc
                         if is_daily_limit:
                             root_exc = _unwrap_exception(exc)
                             logger.warning(
