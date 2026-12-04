@@ -4,6 +4,7 @@ import os
 
 import httpx
 
+from myagent.tools.injection_guard import wrap_external_content
 
 VECTOR_SERVICE_URL = os.getenv("VECTOR_SERVICE_URL", "http://localhost:8000")
 
@@ -32,4 +33,4 @@ async def retrieve_documents(query: str, top_k: int = 3, score_threshold: float 
         lines.append(
             f"[{i}] id={r['id']} | score={r['score']:.3f} | {r['text']} | metadata={meta}"
         )
-    return "\n".join(lines)
+    return wrap_external_content("\n".join(lines), source="rag-document")
