@@ -303,10 +303,12 @@ class SessionManager:
         if self._topic_guard is not None and not regenerate_previous:
             guard_result = self._topic_guard.check(user_text)
             if not guard_result.passed and guard_result.reply:
+                guard_user = ai.user_message(user_text).model_dump(mode="json", exclude_none=True)
+                guard_asst = ai.assistant_message(guard_result.reply).model_dump(mode="json", exclude_none=True)
                 self.store.complete_turn(
                     self.owner_id, session_id, turn_id,
                     assistant_text=guard_result.reply,
-                    messages=[],
+                    messages=[*_message_dump(state.messages), guard_user, guard_asst],
                 )
                 return guard_result.reply
 
@@ -331,6 +333,9 @@ class SessionManager:
             logger.warning("injection_guard: prepending warning prefix — %s", prefix)
             llm_user_text = prefix + "\n\n" + llm_user_text
 
+        # Build user message with known ID so we can tag it after the loop.
+        turn_user_msg = ai.user_message(llm_user_text) if not regenerate_previous else None
+
         messages = [
             *(
                 [ai.system_message(base_system_instruction)]
@@ -339,7 +344,7 @@ class SessionManager:
             ),
             *([ai.system_message(system_instruction)] if system_instruction else []),
             *session_messages,
-            *([] if regenerate_previous else [ai.user_message(llm_user_text)]),
+            *([turn_user_msg] if turn_user_msg is not None else []),
         ]
         session_scope = (
             hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24]
@@ -697,11 +702,22 @@ class SessionManager:
                 while len(final_messages) > 1 and final_messages[-2].role == "assistant":
                     final_messages.pop(-2)
 
+            dumped = _message_dump(final_messages)
+            if injection_patterns and turn_user_msg is not None:
+                for msg_dict in dumped:
+                    if msg_dict.get("id") == turn_user_msg.id:
+                        # Store original text (not the prefixed LLM copy) and flag it.
+                        for part in msg_dict.get("parts", []):
+                            if part.get("kind") == "text":
+                                part["text"] = user_text
+                        msg_dict["injection_flags"] = injection_patterns
+                        break
+
             self.store.complete_turn(
                 self.owner_id,
                 session_id,
                 turn_id,
-                messages=_message_dump(final_messages),
+                messages=dumped,
                 assistant_text=assistant_text,
             )
             logger.info(
