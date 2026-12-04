@@ -243,6 +243,15 @@ class SessionManager:
         ]
         return SessionState(summary, messages)
 
+    def load_session_for_display(self, session_id: str) -> SessionState:
+        """Like load_session but includes archived messages for UI display."""
+        summary = self.store.get_session(self.owner_id, session_id)
+        messages = [
+            Message.model_validate(data)
+            for data in self.store.load_messages_for_display(self.owner_id, session_id)
+        ]
+        return SessionState(summary, messages)
+
     async def run_turn(
         self,
         session_id: str,
@@ -318,7 +327,9 @@ class SessionManager:
         injection_patterns = [] if regenerate_previous else scan_user_message(user_text)
         llm_user_text = _normalize_user_text(user_text)
         if injection_patterns:
-            llm_user_text = injection_warning_prefix(injection_patterns) + "\n\n" + llm_user_text
+            prefix = injection_warning_prefix(injection_patterns)
+            logger.warning("injection_guard: prepending warning prefix — %s", prefix)
+            llm_user_text = prefix + "\n\n" + llm_user_text
 
         messages = [
             *(

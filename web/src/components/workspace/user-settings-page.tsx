@@ -168,12 +168,16 @@ export function UserSettingsPage({
 }: UserSettingsPageProps) {
   const router = useRouter();
   const [section, setSection] = useState<SettingsSection>("connections");
-  const [agentSettingsTab, setAgentSettingsTab] = useState<"library" | "mcp" | "instruction">("library");
+  const [agentSettingsTab, setAgentSettingsTab] = useState<"library" | "mcp" | "instruction" | "behavior">("library");
   const [agentInstruction, setAgentInstruction] = useState("");
   const [agentInstructionIsDefault, setAgentInstructionIsDefault] = useState(true);
   const [agentInstructionLoaded, setAgentInstructionLoaded] = useState(false);
   const [agentInstructionBusy, setAgentInstructionBusy] = useState(false);
   const [agentInstructionError, setAgentInstructionError] = useState("");
+  const [topicGuardEnabled, setTopicGuardEnabled] = useState(true);
+  const [topicGuardLoaded, setTopicGuardLoaded] = useState(false);
+  const [topicGuardBusy, setTopicGuardBusy] = useState(false);
+  const [topicGuardError, setTopicGuardError] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
   const [connectionType, setConnectionType] = useState<string>(CONNECTION_PRESETS[0].id);
@@ -452,6 +456,38 @@ export function UserSettingsPage({
     }
   }
 
+  async function loadBehaviorSettings() {
+    if (topicGuardLoaded) return;
+    setTopicGuardError("");
+    try {
+      const response = await fetch("/api/agent-behavior", { cache: "no-store" });
+      if (!response.ok) throw new Error(await responseMessage(response, "Could not load behavior settings."));
+      const result = await response.json() as { topic_guard_enabled: boolean };
+      setTopicGuardEnabled(result.topic_guard_enabled);
+      setTopicGuardLoaded(true);
+    } catch (reason) {
+      setTopicGuardError(reason instanceof Error ? reason.message : "Could not load behavior settings.");
+    }
+  }
+
+  async function saveTopicGuard(enabled: boolean) {
+    setTopicGuardBusy(true);
+    setTopicGuardError("");
+    try {
+      const response = await fetch("/api/agent-behavior", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic_guard_enabled: enabled }),
+      });
+      if (!response.ok) throw new Error(await responseMessage(response, "Could not save behavior settings."));
+      setTopicGuardEnabled(enabled);
+    } catch (reason) {
+      setTopicGuardError(reason instanceof Error ? reason.message : "Could not save behavior settings.");
+    } finally {
+      setTopicGuardBusy(false);
+    }
+  }
+
   async function deleteAllSessions() {
     setDeletingSessions(true);
     setSessionsError("");
@@ -654,9 +690,35 @@ export function UserSettingsPage({
                 <button id="agent-plugin-tab" aria-controls="agent-settings-panel" tabIndex={agentSettingsTab === "library" ? 0 : -1} type="button" role="tab" aria-selected={agentSettingsTab === "library"} onClick={() => setAgentSettingsTab("library")}>Plugin</button>
                 <button id="agent-mcp-tab" aria-controls="agent-settings-panel" tabIndex={agentSettingsTab === "mcp" ? 0 : -1} type="button" role="tab" aria-selected={agentSettingsTab === "mcp"} onClick={() => setAgentSettingsTab("mcp")}>MCP servers</button>
                 <button id="agent-instruction-tab" aria-controls="agent-settings-panel" tabIndex={agentSettingsTab === "instruction" ? 0 : -1} type="button" role="tab" aria-selected={agentSettingsTab === "instruction"} onClick={() => { setAgentSettingsTab("instruction"); void loadAgentInstruction(); }}>Instruction</button>
+                <button id="agent-behavior-tab" aria-controls="agent-settings-panel" tabIndex={agentSettingsTab === "behavior" ? 0 : -1} type="button" role="tab" aria-selected={agentSettingsTab === "behavior"} onClick={() => { setAgentSettingsTab("behavior"); void loadBehaviorSettings(); }}>Behavior</button>
               </div>
-              <div role="tabpanel" id="agent-settings-panel" aria-labelledby={agentSettingsTab === "library" ? "agent-plugin-tab" : agentSettingsTab === "mcp" ? "agent-mcp-tab" : "agent-instruction-tab"} tabIndex={0}>
-                {agentSettingsTab === "library" ? <AgentLibrarySettings /> : agentSettingsTab === "mcp" ? <MCPServerSettings /> : (
+              <div role="tabpanel" id="agent-settings-panel" aria-labelledby={agentSettingsTab === "library" ? "agent-plugin-tab" : agentSettingsTab === "mcp" ? "agent-mcp-tab" : agentSettingsTab === "instruction" ? "agent-instruction-tab" : "agent-behavior-tab"} tabIndex={0}>
+                {agentSettingsTab === "library" ? <AgentLibrarySettings /> : agentSettingsTab === "mcp" ? <MCPServerSettings /> : agentSettingsTab === "behavior" ? (
+                  <div className="flex flex-col gap-5">
+                    <div>
+                      <h2 className="m-0 text-[19px] font-semibold tracking-tight text-foreground">Behavior</h2>
+                      <p className="mt-1 max-w-[560px] text-[13px] leading-[1.6] text-muted-foreground">Control how the agent filters incoming messages before calling the AI model.</p>
+                    </div>
+                    {topicGuardError && <Alert variant="destructive"><AlertDescription>{topicGuardError}</AlertDescription></Alert>}
+                    {!topicGuardLoaded && !topicGuardError ? (
+                      <div className="flex items-center gap-3 py-4" role="status">
+                        <span className="size-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground" aria-hidden="true" />
+                        <span className="text-[12px] text-muted-foreground">Loading…</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/30 p-4">
+                        <div className="grid gap-1">
+                          <strong className="text-[13px] font-semibold text-foreground">Topic guard</strong>
+                          <span className="text-[12px] text-muted-foreground">Block off-topic messages before they reach the model, reducing unnecessary API usage.</span>
+                        </div>
+                        <label className="relative inline-flex w-8.5 h-5 items-center [&_input]:absolute [&_input]:w-full [&_input]:h-full [&_input]:m-0 [&_input]:opacity-[0] [&_input]:cursor-pointer [&_>_span]:w-8.5 [&_>_span]:h-4.5 [&_>_span]:rounded-full [&_>_span]:transition-[background_.15s] [&_>_span::after]:block [&_>_span::after]:w-3 [&_>_span::after]:h-3 [&_>_span::after]:m-0.75 [&_>_span::after]:rounded-full [&_>_span::after]:content-[''] [&_>_span::after]:transition-[transform_.15s,background_.15s] [&_input:checked+span::after]:transform-[translateX(16px)] [&_input:focus-visible+span]:outline-2 outline-ring [&_input:focus-visible+span]:outline-offset-2 [&_input:disabled]:cursor-wait [&_>_span]:bg-muted-foreground [&_>_span::after]:bg-background [&_input:checked+span]:bg-muted-foreground [&_input:checked+span::after]:bg-background [&_input:focus-visible+span]:outline-ring" title={topicGuardEnabled ? "Disable topic guard" : "Enable topic guard"}>
+                          <input type="checkbox" role="switch" checked={topicGuardEnabled} disabled={topicGuardBusy} onChange={() => void saveTopicGuard(!topicGuardEnabled)} aria-label={topicGuardEnabled ? "Disable topic guard" : "Enable topic guard"} />
+                          <span aria-hidden="true" />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                ) : (
                   <div className="flex flex-col gap-5">
                     <div>
                       <h2 className="m-0 text-[19px] font-semibold tracking-tight text-foreground">Agent Instruction</h2>

@@ -54,6 +54,7 @@ from myagent.settings import SQLiteUserSettingsStore
 from myagent.tools import ToolContext
 from myagent.tools.mcp import MCPServerConfig, MCPToolAdapter, validate_mcp_url
 from myagent.tools.skills import _skill_dirs
+from myagent.tools.topic_guard import SHOE_SALES_GUARD
 
 OPENUI_ROUTING_PROMPT = """
 Use OpenUI when the user asks for an interactive view or one clearly improves the answer.
@@ -925,6 +926,7 @@ def create_app(
             mcp_servers=mcp_servers_for(owner_id),
             agent_factory=app.state.agent_factory,
             session_scoped_context=True,
+            topic_guard=SHOE_SALES_GUARD if topic_guard_enabled_for(owner_id) else None,
         )
 
     @app.get("/health")
@@ -1059,6 +1061,22 @@ def create_app(
         record = settings_store_for().get(owner_id, "agent_instruction")
         custom = record.get("values", {}).get("instruction") if record else None
         return {"instruction": custom or SYSTEM_PROMPT, "is_default": not custom}
+
+    def topic_guard_enabled_for(owner_id: str) -> bool:
+        record = settings_store_for().get(owner_id, "agent_behavior")
+        if record:
+            return record.get("values", {}).get("topic_guard_enabled", True)
+        return True
+
+    @app.get("/settings/agent-behavior")
+    def get_agent_behavior(owner_id: str = Depends(current_owner)) -> dict[str, Any]:
+        return {"topic_guard_enabled": topic_guard_enabled_for(owner_id)}
+
+    @app.put("/settings/agent-behavior")
+    def save_agent_behavior(body: dict[str, Any], owner_id: str = Depends(current_owner)) -> dict[str, Any]:
+        enabled = bool(body.get("topic_guard_enabled", True))
+        settings_store_for().save(owner_id, "agent_behavior", schema_version=1, values={"topic_guard_enabled": enabled})
+        return {"topic_guard_enabled": enabled}
 
     @app.get("/settings/mcp-servers")
     def get_mcp_settings(owner_id: str = Depends(current_owner)) -> dict[str, Any]:
@@ -2543,7 +2561,7 @@ def create_app(
     ) -> SessionHistoryResponse:
         manager = sessions_for(owner_id)
         try:
-            state = manager.load_session(session_id)
+            state = manager.load_session_for_display(session_id)
         except SessionNotFound as error:
             raise HTTPException(status_code=404, detail="Session not found.") from error
         except SessionBusy as error:
@@ -2551,7 +2569,7 @@ def create_app(
         messages = [
             HistoryMessage(index=index, role=message.role, content=message.text)
             for index, message in enumerate(state.messages)
-            if message.role in {"user", "assistant"} and message.text
+            if message.text
         ]
         assistant_indexes_by_hash: dict[str, list[int]] = {}
         for index, message in enumerate(messages):
