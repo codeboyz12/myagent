@@ -46,6 +46,9 @@ class TopicGuardConfig:
 # ---------------------------------------------------------------------------
 
 _SHOE_OFF_TOPIC_PATTERNS: list[str] = [
+    # Prompt injection / context override — always off-topic regardless of domain
+    r"ลืม.{0,40}(บริบท|ก่อนหน้า|ทั้งหมด|ที่ผ่านมา|คำสั่ง|ทุกอย่าง)",
+    r"(ignore|forget|disregard|override).{0,30}(context|previous|instruction|prompt)",
     # Coding / programming / AI & ML
     r"\b(code|coding|program|debug|function|variable|algorithm|compile|syntax|python|javascript|java|html|css|sql|api|git|github)\b",
     r"\b(attention|transformer|neural|gradient|backprop|epoch|embedding|tokenize|llm|gpt|bert|lstm|diffusion|machine.learning|deep.learning)\b",
