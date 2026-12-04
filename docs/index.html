@@ -939,17 +939,18 @@
   <div class="wrap">
     <div class="badge">
       <div class="badge-dot"></div>
-      Self-hostable &middot; 5 services &middot; No managed AI platforms
+      Sales Agent &middot; Situational Persuasion &middot; Self-hostable
     </div>
 
     <h1 class="hero-title">
-      A production-grade<br><span class="grad">LLM agent</span><br>framework
+      An agent that reads<br>the room — and<br><span class="grad">knows how to sell</span>
     </h1>
 
     <p class="hero-sub">
-      Built from scratch to explore how autonomous AI agents work in practice —
-      from tool dispatch and knowledge retrieval to context management,
-      safety filters, and graceful failure recovery.
+      Built on FastAPI, Next.js, and the Vercel AI SDK. The agent discovers user needs,
+      builds a persistent persona, and loads the right persuasion skill at the right moment —
+      needs discovery, comparison, objection handling — all from a self-hosted stack with
+      no external AI platform dependencies.
     </p>
 
     <div class="hero-ctas">
@@ -957,9 +958,9 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 21.795 24 17.295 24 12c0-6.63-5.37-12-12-12"/></svg>
         View on GitHub
       </a>
-      <a href="INTERNALS.md" class="btn btn-ghost">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-        INTERNALS.md
+      <a href="#features" class="btn btn-ghost">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        See how it works
       </a>
     </div>
 
@@ -1135,8 +1136,8 @@
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
       Features
     </div>
-    <h3 class="sh reveal">What the agent can do</h3>
-    <p class="sp reveal">Tools are assembled into a sandboxed context at the start of each conversation turn. The model decides which tools to call and in what order.</p>
+    <h3 class="sh reveal">What makes it work</h3>
+    <p class="sp reveal">Six capabilities that turn a raw language model into a sales agent — from reading the user's intent to defending against adversarial input.</p>
 
     <div class="feat-grid">
 
@@ -1144,14 +1145,14 @@
         <div class="feat-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2a7 7 0 017 7c0 2.5-1.3 4.7-3.3 6L14 17H10l-1.7-2C6.3 13.7 5 11.5 5 9a7 7 0 017-7z"/><path d="M10 21h4M9 17v2h6v-2"/></svg>
         </div>
-        <div class="feat-title">Skill System</div>
+        <div class="feat-title">Situational Skill System</div>
         <div class="feat-desc">
-          Eight markdown-based playbooks the agent loads on demand. The model reads the conversation and decides which skill applies — persona building, needs discovery, objection handling, visual UI generation, and more.
-          Custom skills can be injected via the API, completely replacing the built-in ones.
+          The agent reads the conversation and decides which playbook to load — not from a fixed script, but from a library of markdown-based skills. Needs discovery fires before any proposal. Comparison skills activate when the user is weighing options. Objection handling kicks in when doubt surfaces.
+          Custom skills replace built-ins entirely via the API.
         </div>
         <div class="feat-tags">
-          <span class="tag">persona-manager</span>
           <span class="tag">needs-discovery</span>
+          <span class="tag">comparative-persuasion</span>
           <span class="tag">objection-handling</span>
           <span class="tag tag-b">+5 more</span>
         </div>
@@ -1161,25 +1162,24 @@
         <div class="feat-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
         </div>
-        <div class="feat-title">User Persona Profiling</div>
+        <div class="feat-title">User Persona Memory</div>
         <div class="feat-desc">
-          The agent builds a structured profile of the user across the conversation — goals, interests, priorities, pain points, and objections — each entry tagged with a confidence level (high / medium / low) and the evidence that supports it. Profiles persist per session.
+          Every conversation turn, the agent can update a structured user profile — goals, priorities, pain points, and objections. Each entry carries a confidence level and the evidence that supports it. The profile accumulates across the session and feeds directly into which persuasion skill gets loaded next.
         </div>
         <div class="feat-tags">
-          <span class="tag tag-g">goals</span>
-          <span class="tag tag-g">pain points</span>
-          <span class="tag tag-g">objections</span>
-          <span class="tag">confidence scoring</span>
+          <span class="tag tag-g">goals &amp; priorities</span>
+          <span class="tag tag-g">pain points &amp; objections</span>
+          <span class="tag">confidence: high / medium / low</span>
         </div>
       </div>
 
       <div class="feat-card reveal">
         <div class="feat-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/><path d="M11 8v6M8 11h6"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v4c0 1.657 4.03 3 9 3s9-1.343 9-3V5"/><path d="M3 12v4c0 1.657 4.03 3 9 3s9-1.343 9-3v-4"/></svg>
         </div>
         <div class="feat-title">Document Retrieval (RAG)</div>
         <div class="feat-desc">
-          Upload documents up to 20 MB. A local HuggingFace model turns them into numerical embeddings and stores them in Qdrant. At query time, the agent retrieves the most relevant passages, ranked by cosine similarity. Results are tagged as external data before the model reads them.
+          Upload product sheets, specs, or reference docs up to 20 MB. A local HuggingFace model embeds them into vectors stored in Qdrant. Mid-conversation the agent queries the knowledge base, retrieves the most relevant passages ranked by similarity, and grounds its answer in them — no hallucinated specs.
         </div>
         <div class="feat-tags">
           <span class="tag">local HuggingFace embeddings</span>
@@ -1194,13 +1194,12 @@
         </div>
         <div class="feat-title">MCP Tool Integration</div>
         <div class="feat-desc">
-          A private SearXNG instance gives the agent live web search and URL reading without routing through any third-party service. Users can also connect their own tool servers using the Model Context Protocol over HTTP. Bearer tokens are encrypted before storage.
+          A private SearXNG search engine runs locally — the agent can look up real-time information without sending queries to Google or Bing. Users can also wire in their own tool servers over the Model Context Protocol (MCP). Bearer tokens for external servers are encrypted before storage and never returned by the API.
         </div>
         <div class="feat-tags">
-          <span class="tag">SearXNG web search</span>
+          <span class="tag">private SearXNG search</span>
           <span class="tag">URL content reading</span>
-          <span class="tag tag-b">custom MCP servers</span>
-          <span class="tag">max 3 concurrent</span>
+          <span class="tag tag-b">user-configurable MCP servers</span>
         </div>
       </div>
 
@@ -1210,58 +1209,27 @@
         </div>
         <div class="feat-title">Rolling Conversation Summary</div>
         <div class="feat-desc">
-          Every AI model has a maximum context window — the amount of conversation it can hold in memory. When the limit is approached, myagent automatically compresses older messages into a concise summary, keeping the most recent turns in full. Three compression rounds before surfacing an error.
-          Old messages are archived in the database, so the full chat history remains visible to the user.
+          Every AI model has a maximum context window — a hard limit on how much conversation it can hold. When the limit is hit, myagent compresses older messages into a summary and keeps the most recent turns in full. Three compression rounds are attempted before surfacing an error. Old messages stay archived in the database — the full chat history is never lost from the UI.
         </div>
         <div class="feat-tags">
           <span class="tag tag-a">3 compression rounds</span>
-          <span class="tag">61s rate-window wait</span>
+          <span class="tag">keep 4 → 2 → 1 recent turns</span>
           <span class="tag tag-g">chat history preserved</span>
         </div>
       </div>
 
       <div class="feat-card reveal">
         <div class="feat-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </div>
-        <div class="feat-title">Automatic Fallback Model</div>
+        <div class="feat-title">Input Guard &amp; Text Normalization</div>
         <div class="feat-desc">
-          Configure a secondary AI provider as a backup. If the primary model fails before producing any output, the full retry loop automatically switches to the fallback provider. The handoff is recorded in the audit trail so you can see when it happened and why.
+          Every user message passes through two defences before reaching the model. <strong style="color:var(--text)">Injection guard:</strong> seven regex patterns detect attempts to override instructions or spoof system tags — a warning prefix is prepended so the model is aware. <strong style="color:var(--text)">Thai text normalizer:</strong> strips politeness particles (ครับ, ค่ะ, นะ…), removes zero-width characters, and applies Unicode normalization — reducing token count by up to 30% on Thai input.
         </div>
         <div class="feat-tags">
-          <span class="tag">any OpenAI-compatible endpoint</span>
-          <span class="tag tag-g">transparent to the user</span>
-          <span class="tag">audit event recorded</span>
-        </div>
-      </div>
-
-      <div class="feat-card reveal">
-        <div class="feat-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
-        </div>
-        <div class="feat-title">Secure Authentication</div>
-        <div class="feat-desc">
-          Passwords are hashed using PBKDF2-HMAC-SHA256 with 600,000 iterations — the NIST recommendation as of 2023. Tokens expire after 24 hours and are stored as SHA-256 hashes. Sign-up and sign-in are rate-limited per IP address and per email to prevent brute-force attacks.
-        </div>
-        <div class="feat-tags">
-          <span class="tag">PBKDF2 · 600k rounds</span>
-          <span class="tag">Fernet AES-128 for secrets</span>
-          <span class="tag tag-a">brute-force rate limits</span>
-        </div>
-      </div>
-
-      <div class="feat-card reveal">
-        <div class="feat-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-        </div>
-        <div class="feat-title">Full Audit Trail</div>
-        <div class="feat-desc">
-          Every tool call, model invocation, fallback event, and conversation state change is recorded with timing and token usage. If a process crashes mid-response, the partial text is recovered automatically on the next request. Sensitive values are redacted from logs before writing.
-        </div>
-        <div class="feat-tags">
-          <span class="tag">per-chunk partial recovery</span>
-          <span class="tag">tool call timing</span>
-          <span class="tag tag-g">auto-redacted secrets</span>
+          <span class="tag tag-a">7 injection patterns</span>
+          <span class="tag">XML structural isolation</span>
+          <span class="tag tag-g">Thai token reduction</span>
         </div>
       </div>
 
