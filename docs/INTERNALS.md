@@ -22,6 +22,7 @@
 14. [Rate Limits Reference](#14-rate-limits-reference)
 15. [Thai Text Normalization](#15-thai-text-normalization)
 16. [Prompt Injection Guard](#16-prompt-injection-guard)
+17. [Topic Guard](#17-topic-guard)
 
 ---
 
@@ -1145,6 +1146,127 @@ The existing `is_relative_to()` check in `skills.py` is a defence-in-depth layer
 | Obfuscated/encoded payloads | Base64, leetspeak, Unicode homoglyph bypasses — regex patterns can be evaded |
 
 The heuristic scan (Level 2) is a first-pass filter, not a security guarantee. The fundamental defence is structural (Level 1 tagging) combined with model-level instruction to treat external content as untrusted.
+
+---
+
+## 17. Topic Guard
+
+**Files:** `src/myagent/tools/topic_guard.py`, `tests/test_topic_guard.py`
+
+### Why
+
+Narrow-domain agents (e.g. a shoe sales assistant) waste API tokens and cost when users ask questions outside the agent's scope — coding help, math, weather, news, etc. The topic guard rejects clearly off-topic messages **before** the LLM API call, returning a canned redirect response instead.
+
+**Goal:** save the full cost of one LLM call per off-topic message. At Groq/OpenAI pricing, a typical turn costs 0.3–2k input tokens; the guard costs ~0–3 ms of CPU.
+
+---
+
+### Architecture
+
+```
+user message
+     │
+     ▼  (0 ms)
+Layer 1 — Regex hard-block
+  Off-topic keyword patterns (Thai + English).
+  If match AND no shoe-context term → reject immediately.
+     │ pass
+     ▼  (1–3 ms)
+Layer 2 — BM25 relevance score
+  Tokenise message; score against ~40 on-topic example corpus.
+  If best score < threshold → reject.
+     │ pass
+     ▼
+  LLM call proceeds normally
+```
+
+On reject: a friendly redirect reply is stored as the assistant turn in the session and returned immediately — no LLM call, no tool calls.
+
+---
+
+### Layer 1 — Regex hard-block
+
+Patterns cover clearly irrelevant domains in both languages:
+
+| Domain | English example | Thai example |
+|---|---|---|
+| Coding | `python`, `debug`, `algorithm` | `เขียนโค้ด`, `โปรแกรม` |
+| Math | `calculus`, `equation` | `คณิตศาสตร์`, `สมการ` |
+| Weather | `forecast`, `temperature` | `พยากรณ์อากาศ`, `สภาพอากาศ` |
+| Medical | `diagnosis`, `surgery` | `วินิจฉัย`, `โรงพยาบาล` |
+| Politics | `election`, `parliament` | `เลือกตั้ง`, `การเมือง` |
+| Cooking | `recipe`, `restaurant` | `สูตรอาหาร`, `ทำอาหาร` |
+
+**Thai note:** Python's `\b` word boundary does not match Thai Unicode characters (Thai chars are not `[a-zA-Z0-9_]`). Thai patterns use bare alternation without `\b`; English patterns retain `\b`.
+
+**Shoe-context override:** If the message contains a shoe-context term (`รองเท้า`, `shoe`, `sneaker`, `ผ้าใบ`, etc.) the Layer 1 reject is bypassed. This handles cross-topic queries like "รองเท้าวิ่งเหมาะกับสภาพอากาศแบบไหน" which is about shoes, not weather.
+
+---
+
+### Layer 2 — BM25 relevance score
+
+A `BM25Okapi` index is built at `TopicGuard` construction time from a small corpus of ~40 on-topic example messages (Thai + English). Per-request cost is one tokenisation + one `get_scores()` call.
+
+**Tokenisation:** mixed Thai/English requires a custom tokenizer since `rank-bm25` expects a pre-tokenised list:
+- ASCII: lowercase word tokens (`[a-zA-Z0-9]+`)
+- Thai: character bigrams (crude but dependency-free; no PyThaiNLP required)
+
+If `max(scores) < bm25_threshold` (default 0.3), the message is rejected. Very short or ambiguous messages (e.g. "สวัสดี") produce zero scores and pass through — the guard favours false negatives over false positives.
+
+---
+
+### Configuration — `TopicGuardConfig`
+
+```python
+@dataclass
+class TopicGuardConfig:
+    domain: str                    # used in log messages and reply text
+    off_topic_patterns: list[str]  # regex strings for Layer 1
+    on_topic_corpus: list[str]     # example messages for BM25 index
+    bm25_threshold: float = 0.5    # Layer 2 reject threshold
+    off_topic_reply: str = "..."   # canned response shown to user
+    require_all_patterns: bool = False
+```
+
+The built-in `SHOE_SALES_GUARD` constant is a ready-made config for the shoe sales domain.
+
+**Wiring into SessionManager:**
+
+```python
+from myagent.tools.topic_guard import SHOE_SALES_GUARD
+
+manager = SessionManager(
+    store,
+    owner_id=owner_id,
+    ...
+    topic_guard=SHOE_SALES_GUARD,
+)
+```
+
+The guard is `None` by default — opt-in, not forced on all agents.
+
+---
+
+### Cost saving estimate
+
+| Scenario | Without guard | With guard |
+|---|---|---|
+| On-topic message | LLM call | LLM call (no change) |
+| Off-topic message | LLM call + tokens | ~1–3 ms CPU, 0 tokens |
+| Typical off-topic turn (Groq llama-3.1-8b) | ~500–1500 input tokens | 0 tokens |
+
+If 20% of messages are off-topic, the guard reduces input token usage by ~20% at essentially zero latency cost.
+
+---
+
+### Known limitations
+
+| Gap | Notes |
+|---|---|
+| BM25 is lexical only | Semantic paraphrase (e.g. "What footwear is durable?") may score low if vocabulary differs from corpus. Mitigate by expanding on-topic corpus. |
+| Thai bigrams are crude | No morphological segmentation — bigrams miss some term matches. PyThaiNLP word segmentation would improve Layer 2 accuracy at ~1–3 ms overhead. |
+| Layer 3 (embedding cosine) not implemented | Planned for future work: `paraphrase-multilingual-MiniLM-L12-v2` cosine similarity ~20–50 ms on CPU as a third fallback layer. |
+| Domain-specific corpus must be curated | Corpus quality directly affects Layer 2 accuracy. |
 
 ---
 
