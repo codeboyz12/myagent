@@ -1,10 +1,20 @@
-# myagent
+<div align="center">
 
-> *A personal research project exploring what it takes to build an LLM agent that reasons, retrieves, and persuades — from scratch.*
+# 🤖 myagent
+
+**A personal research project exploring what it takes to build an LLM agent that reasons, retrieves, and persuades — from scratch.**
+
+[![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
+
+</div>
 
 ---
 
-## Why This Exists
+## 💡 Why This Exists
 
 This project started from two questions that kept coming up:
 
@@ -18,59 +28,56 @@ The result is a full-stack agent framework with a FastAPI backend, Next.js chat 
 
 ---
 
-## What It Can Do
+## ✨ What It Can Do
 
-- **Multi-turn conversations** with durable session history (survives restarts, isolates between users)
-- **Tool calling loop** — the LLM decides when to search the web, read documents, load skills, or look up persona data
-- **Skill system** — the agent discovers and loads Markdown instruction sets at runtime; skills cover persuasion tactics, needs discovery, objection handling, UI generation, and conversational style
-- **Persona memory** — structured per-user profiles (goals, interests, priorities, pain points, objections) built up incrementally across turns
-- **RAG retrieval** — upload product sheets, documents, or reference material; the agent queries them semantically during conversations
-- **Private web search** — SearXNG runs locally; no queries leave to third-party search APIs
-- **OpenUI interfaces** — the agent generates interactive visual components inline when a table or form beats a wall of text
+| | Capability |
+|---|---|
+| 💬 | **Multi-turn conversations** with durable session history — survives restarts, isolates between users |
+| 🔧 | **Tool calling loop** — the LLM decides when to search the web, read documents, load skills, or look up persona data |
+| 🎯 | **Skill system** — loadable Markdown instruction sets for persuasion, needs discovery, objection handling, and more |
+| 🧠 | **Persona memory** — structured user profiles (goals, interests, pain points, objections) built up across turns |
+| 📚 | **RAG retrieval** — upload product sheets or reference docs; the agent queries them semantically mid-conversation |
+| 🔍 | **Private web search** — SearXNG runs locally; no queries leave to third-party APIs |
+| 🖼️ | **OpenUI interfaces** — interactive visual components generated inline when a UI beats a text answer |
 
 ---
 
-## Architecture
+## 🏗️ Architecture
 
 ```
                          Browser / External App
-                                  |
+                                  │
                          ┌────────▼────────┐
-                         │   Next.js Web   │  :3000
-                         │  (chat UI/BFF)  │
+                         │  🌐 Next.js Web │  :3000
+                         │   (chat UI/BFF) │
                          └────────┬────────┘
                                   │ HTTP / SSE
                          ┌────────▼────────┐
-                         │  FastAPI (api)  │  :5000
-                         │  myagent-api    │
+                         │  ⚡ FastAPI API  │  :5000
+                         │   myagent-api   │
                          └──┬──────────┬───┘
                             │          │
               ┌─────────────▼──┐  ┌────▼──────────────┐
-              │  Session Mgr   │  │  Agent Loop        │
+              │ 💾 Session Mgr │  │  🤖 Agent Loop     │
               │  SQLite (WAL)  │  │  Tool + Skill Loop │
               └────────────────┘  └──┬──────────────┬──┘
                                      │              │
                      ┌───────────────▼──┐  ┌────────▼────────────┐
-                     │  Tool Registry   │  │  MCP (SearXNG)       │
+                     │  🔨 Tool Registry│  │  🔗 MCP (SearXNG)   │
                      │  filesystem      │  │  web search + fetch  │
                      │  persona, RAG    │  └─────────────────────┘
                      │  skills          │
                      └───────┬──────────┘
                              │
               ┌──────────────▼──────────────┐
-              │  Vector Service  :8000       │
+              │  🧬 Vector Service  :8000    │
               │  HuggingFace embeddings      │
               └──────────────┬──────────────┘
                              │
               ┌──────────────▼──────────────┐
-              │  Qdrant  :6333               │
+              │  🗄️ Qdrant  :6333            │
               │  vector store                │
               └─────────────────────────────┘
-
-              ┌──────────────────────────────┐
-              │  SearXNG  :8080              │
-              │  private web search          │
-              └──────────────────────────────┘
 ```
 
 **Persistent stores:**
@@ -81,7 +88,7 @@ The result is a full-stack agent framework with a FastAPI backend, Next.js chat 
 
 ---
 
-## Services
+## 🐳 Services
 
 | Service | Stack | Port | Role |
 |---|---|---|---|
@@ -93,25 +100,25 @@ The result is a full-stack agent framework with a FastAPI backend, Next.js chat 
 
 ---
 
-## The Skill System
+## 🎯 The Skill System
 
 The core design bet: instead of hardcoding every behavior into the system prompt, give the agent a *skill library* it can browse and load on demand. When the user asks for help choosing between products, the agent loads `comparative-persuasion`. When it senses objections, it loads `objection-handling`. Skills are plain Markdown files — easy to write, easy to swap.
 
 | Skill | Purpose |
 |---|---|
-| `persona-manager` | Build and maintain a structured profile of the user — goals, interests, priorities, pain points, and objections — updated incrementally as the conversation reveals more |
-| `needs-discovery` | Guide structured discovery of a person's underlying needs before proposing anything |
-| `comparative-persuasion` | Present fair, evidence-based comparisons between options using criteria relevant to the user's known priorities |
-| `relevance-persuasion` | Connect a product, service, or idea directly to the user's explicitly stated needs and goals |
-| `objection-handling` | Surface and address concerns constructively, without dismissing them |
-| `human-chat` | Switch to a natural, concise conversational style for casual exchanges |
-| `openui-interface` | Generate interactive HTML/CSS/JS views inline when a visual component beats a text answer |
+| 🧑 `persona-manager` | Build and maintain a structured profile of the user — goals, interests, priorities, pain points, and objections — updated incrementally as the conversation reveals more |
+| 🔎 `needs-discovery` | Guide structured discovery of a person's underlying needs before proposing anything |
+| ⚖️ `comparative-persuasion` | Present fair, evidence-based comparisons between options using criteria relevant to the user's known priorities |
+| 🎯 `relevance-persuasion` | Connect a product, service, or idea directly to the user's explicitly stated needs and goals |
+| 🛡️ `objection-handling` | Surface and address concerns constructively, without dismissing them |
+| 💬 `human-chat` | Switch to a natural, concise conversational style for casual exchanges |
+| 🖼️ `openui-interface` | Generate interactive HTML/CSS/JS views inline when a visual component beats a text answer |
 
 Skills live in `skills/<name>/SKILL.md`. The agent discovers them via `list_skills` and loads them via `load_skill` — no hardcoded routing.
 
 ---
 
-## Tools
+## 🔨 Tools
 
 The LLM has access to these tools during every turn:
 
@@ -120,30 +127,32 @@ The LLM has access to these tools during every turn:
 | `list_skills` | Browse available skills and their descriptions |
 | `load_skill` | Load a skill's full instructions into context |
 | `get_persona` / `list_personas` | Retrieve stored persona profiles |
-| `update_persona` | Store a newly learned attribute (goal, objection, preference, etc.) with confidence and evidence |
+| `update_persona` | Store a newly learned attribute (goal, objection, preference…) with confidence and evidence |
 | `delete_persona` | Remove a persona profile |
 | `retrieve_documents` | Semantic search over uploaded documents |
 | `list_files` / `read_file` | Browse and read files in the session workspace |
 | `searxng_web_search` | Live web search via private SearXNG |
 | `web_url_read` | Fetch and read a URL |
 
-Custom MCP servers can be added per-user from the Settings page.
+> Custom MCP servers can be added per-user from the Settings page.
 
 ---
 
-## Resilience
+## 🛡️ Resilience
 
-One of the more interesting engineering problems was making the agent loop survive real-world provider failures gracefully. Things that break in production:
+One of the more interesting engineering problems was making the agent loop survive real-world provider failures gracefully:
 
-- **Context too large (413)** — The agent automatically compresses old conversation turns into a rolling summary and retries. Up to 3 compression rounds (keep 4 → 2 → 1 recent turns), with a 61-second wait between to let the ITPM window reset.
-- **Rate limit (429 / TPM)** — Surfaced to the frontend as `RATE_LIMIT_RETRY:60`; the UI counts down and retries automatically.
-- **Daily token quota (TPD)** — Detected separately from TPM rate limits and surfaced as a clear user-facing error. No pointless retry loop.
-- **Tool name hallucination** — When the model hallucinates an invalid tool name (often caused by `<type>` syntax in loaded skill content), the agent retries up to 2 times. Usually self-corrects on the second attempt.
-- **ExceptionGroup unwrapping** — The AI SDK wraps errors in `ExceptionGroup` / `TaskGroup`. Without unwrapping these before classifying errors, 429s and 413s were misidentified and caused infinite loops.
+| Problem | Solution |
+|---|---|
+| **Context too large (413)** | Auto-compress old turns into a rolling summary and retry — up to 3 rounds (keep 4 → 2 → 1 recent turns), with a 61s ITPM wait between |
+| **Rate limit (429 / TPM)** | Surfaced to frontend as `RATE_LIMIT_RETRY:60`; UI counts down and retries automatically |
+| **Daily token quota (TPD)** | Detected separately from TPM — surfaces a clear user-facing error with no retry loop |
+| **Tool name hallucination** | Model hallucinates invalid tool names from `<type>` syntax in skill content; auto-retry up to 2 times |
+| **ExceptionGroup wrapping** | AI SDK wraps errors in `ExceptionGroup` / `TaskGroup`; unwrapped recursively before classifying |
 
 ---
 
-## Quick Start (Docker Compose)
+## 🚀 Quick Start
 
 ```bash
 git clone https://github.com/codeboyz12/myagent.git
@@ -152,9 +161,9 @@ cd myagent
 # Configure environment
 cp .env.example .env
 
-# Generate an encryption key for stored API keys
+# Generate encryption key for stored API keys
 uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
-# → paste result into .env as MYAGENT_SETTINGS_ENCRYPTION_KEY
+# → paste into .env as MYAGENT_SETTINGS_ENCRYPTION_KEY
 
 # Start everything
 docker compose up -d
@@ -169,20 +178,20 @@ open http://localhost:3000
 ```
 
 ```bash
-# Check all services are healthy
+# Check health
 docker compose ps
 curl http://127.0.0.1:5000/health
 ```
 
 ---
 
-## Manual Setup
+## 🛠️ Manual Setup
 
 **Requirements:** Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 18+
 
 ```bash
 uv sync
-cp .env.example .env   # edit at minimum MYAGENT_SETTINGS_ENCRYPTION_KEY
+cp .env.example .env   # edit MYAGENT_SETTINGS_ENCRYPTION_KEY at minimum
 
 # API
 uv run myagent-api     # → http://127.0.0.1:5000
@@ -200,7 +209,7 @@ uv run myagent-clean-db               # clear all session data
 
 ---
 
-## Environment Variables
+## ⚙️ Environment Variables
 
 ### Required
 
@@ -234,7 +243,7 @@ uv run myagent-clean-db               # clear all session data
 | Variable | Default | Description |
 |---|---|---|
 | `SEARXNG_URL` | `http://127.0.0.1:8080` | SearXNG URL |
-| `SEARXNG_SECRET` | *(insecure default)* | Change before exposing publicly |
+| `SEARXNG_SECRET` | *(insecure default)* | **Change before exposing publicly** |
 | `SEARXNG_TIMEOUT_MS` | `10000` | Search timeout |
 | `URL_READ_MAX_CHARS` | `12000` | Max characters from `web_url_read` |
 
@@ -254,18 +263,24 @@ uv run myagent-clean-db               # clear all session data
 
 ---
 
-## API Endpoints
+## 📡 API Endpoints
 
 All routes except `/health`, `/auth/signup`, and `/auth/signin` require `Authorization: Bearer <token>`.
 
-### Auth
+<details>
+<summary><strong>Auth</strong></summary>
+
 | Method | Path | |
 |---|---|---|
 | `POST` | `/auth/signup` | Register (requires `MYAGENT_SIGNUP_ENABLED=true`) |
 | `POST` | `/auth/signin` | Sign in, returns token |
 | `POST` | `/auth/signout` | Revoke token |
 
-### Sessions
+</details>
+
+<details>
+<summary><strong>Sessions</strong></summary>
+
 | Method | Path | |
 |---|---|---|
 | `POST` | `/sessions` | Create session |
@@ -275,7 +290,11 @@ All routes except `/health`, `/auth/signup`, and `/auth/signin` require `Authori
 | `POST` | `/sessions/{id}/messages` | Send message (SSE streaming supported) |
 | `GET` | `/sessions/{id}/messages` | Conversation history + tool events |
 
-### Settings
+</details>
+
+<details>
+<summary><strong>Settings</strong></summary>
+
 | Method | Path | |
 |---|---|---|
 | `GET/PUT` | `/settings/model` | Active model selection |
@@ -284,48 +303,56 @@ All routes except `/health`, `/auth/signup`, and `/auth/signin` require `Authori
 | `GET/PUT` | `/settings/agent-library` | Skills and personas library |
 | `GET/PUT` | `/settings/mcp-servers` | MCP server configuration |
 
-### Other
+</details>
+
+<details>
+<summary><strong>Other</strong></summary>
+
 | Method | Path | |
 |---|---|---|
 | `POST` | `/vector/documents/upload` | Upload document for RAG (max 20 MB) |
 | `GET` | `/usage/analytics` | Daily usage summary |
 | `GET` | `/health` | Health check |
 
+</details>
+
 ---
 
-## Development History
+## 📈 Development History
 
 The project grew incrementally — each phase added a meaningful capability rather than refactoring for its own sake.
 
 | Phase | What was built |
 |---|---|
-| **Prototype** | LLM adapter, basic tool calling, CLI REPL |
-| **Skill system** | `list_skills` / `load_skill` tools; Vercel AI SDK integration |
-| **Sessions** | Durable SQLite sessions, bearer auth, owner scoping |
-| **Web UI** | Next.js chat, model settings UI, plugin integrations |
-| **Accounts & analytics** | Multi-user auth, usage tracking dashboard |
-| **Docker stack** | Compose with vector-service, Qdrant, SearXNG |
-| **RAG + persuasion skills** | Document upload, `retrieve_documents`, persuasion skill set |
-| **Resilience** | Rolling summary, 429/413 handling, ExceptionGroup unwrap, daily quota detection, tool validation retry |
+| 🌱 **Prototype** | LLM adapter, basic tool calling, CLI REPL |
+| 🎯 **Skill system** | `list_skills` / `load_skill` tools; Vercel AI SDK integration |
+| 💾 **Sessions** | Durable SQLite sessions, bearer auth, owner scoping |
+| 🌐 **Web UI** | Next.js chat, model settings UI, plugin integrations |
+| 👥 **Accounts & analytics** | Multi-user auth, usage tracking dashboard |
+| 🐳 **Docker stack** | Compose with vector-service, Qdrant, SearXNG |
+| 📚 **RAG + persuasion skills** | Document upload, `retrieve_documents`, persuasion skill set |
+| 🛡️ **Resilience** | Rolling summary, 429/413 handling, ExceptionGroup unwrap, daily quota detection, tool validation retry |
 
 ### Notable bug fixes
 
 | Bug | Fix |
 |---|---|
 | AI SDK wraps errors in `ExceptionGroup` — 429/413 misclassified, infinite retry loop | Unwrap `ExceptionGroup` recursively before classifying errors |
-| Groq ITPM errors contain "token + limit" — classified as 413 (context too large) | Rate-limit check evaluated first, exclusively |
+| Groq ITPM errors contain "token + limit" — classified as 413 | Rate-limit check evaluated first, exclusively |
 | Rate limit retry fired after 2s — spammed provider | Delay corrected to 60s |
 | Daily token quota (TPD) retried like a transient 429 | Detect TPD keywords separately; surface clear error, skip retry |
-| Rolling summary consumed tokens in the same ITPM window, causing immediate re-429 | Added 61s wait after compression before retrying |
-| Model hallucinates invalid tool names when skill content has `<type>` syntax | Auto-retry up to 2 times on tool validation failure |
-| `LibraryItem` content capped at 20k — broke large built-in skills | Raised limit to 100k (matching agent instruction field) |
+| Rolling summary consumed tokens in the same ITPM window | Added 61s wait after compression before retrying |
+| Model hallucinates invalid tool names from `<type>` syntax in skills | Auto-retry up to 2 times on tool validation failure |
+| `LibraryItem` content capped at 20k — broke large built-in skills | Raised limit to 100k |
 
 ---
 
-## Production Notes
+## 🔒 Production Notes
+
+> ⚠️ This is a research project — review security considerations before any public deployment.
 
 - Put the API behind a TLS reverse proxy; set `COOKIE_SECURE=true`
 - SQLite is single-host only — not suitable for multi-host replicas
 - Back up `MYAGENT_SETTINGS_ENCRYPTION_KEY` separately — losing it means stored API keys are unrecoverable
-- Keep `MYAGENT_SIGNUP_ENABLED=false` unless you have an external verification flow in place
+- Keep `MYAGENT_SIGNUP_ENABLED=false` unless you have a verification flow in place
 - Change `SEARXNG_SECRET` from the default before exposing the instance
