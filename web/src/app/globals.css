@@ -136,6 +136,26 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+.openui-generated-response {
+  --openui-background: var(--background);
+  --openui-foreground: var(--card);
+  --openui-popover-background: var(--popover);
+  --openui-text-neutral-primary: var(--foreground);
+  --openui-text-neutral-secondary: var(--muted-foreground);
+  --openui-text-neutral-link: var(--foreground);
+  --openui-text-brand: var(--primary);
+  --openui-interactive-accent-default: var(--primary);
+  --openui-interactive-accent-hover: color-mix(in oklab, var(--primary) 82%, transparent);
+  --openui-interactive-accent-pressed: var(--primary);
+  --openui-border-default: var(--border);
+  --openui-border-interactive: var(--input);
+  --openui-radius-m: var(--radius);
+  --openui-radius-l: calc(var(--radius) * 1.2);
+  --openui-font-body: var(--font-sans);
+  --openui-font-heading: var(--font-heading);
+  color: var(--foreground);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

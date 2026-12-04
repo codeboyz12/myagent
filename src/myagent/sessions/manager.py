@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import ai
+import ai.errors
 from ai.models import InferenceRequestParams
 from ai.providers.openai import OpenAIParams
 from ai.types.messages import Message
@@ -239,6 +240,7 @@ class SessionManager:
         chatgpt_plan: bool = False,
         on_event: Callable[[ai.events.AgentEvent], None] | None = None,
         on_usage: Callable[[ai.Model, Any, int, str, str, str, int | None], None] | None = None,
+        on_status: Callable[[str], None] | None = None,
     ) -> str:
         state = self.load_session(session_id)
         request_id = request_id or uuid.uuid4().hex
@@ -437,8 +439,187 @@ class SessionManager:
                         on_usage(selected_model, None, active_invocation_index, turn_id, request_id, "error", elapsed)
                     raise
 
+            async def _summarize_history(
+                selected_model: ai.Model,
+                current_messages: list[Message],
+                keep_count: int = 4,
+            ) -> list[Message]:
+                """Compress old conversation turns into a summary system message."""
+                system_msgs = [m for m in current_messages if m.role == "system"]
+                conv_msgs = [m for m in current_messages if m.role != "system"]
+                keep = min(keep_count, len(conv_msgs))
+                to_summarize = conv_msgs[: len(conv_msgs) - keep]
+                recent = conv_msgs[len(conv_msgs) - keep :]
+
+                if not to_summarize:
+                    # Nothing left to summarize — just return system msgs + last message.
+                    return [*system_msgs, *recent[-1:]]
+
+                transcript = "\n".join(
+                    f"{m.role.upper()}: {m.text}" for m in to_summarize if m.text
+                )
+                summary_prompt = (
+                    "Summarize the following conversation excerpt concisely, "
+                    "preserving key facts, decisions, and context that may be needed "
+                    "to continue the conversation:\n\n" + transcript
+                )
+                logger.info(
+                    "Compressing %d messages into rolling summary (keep=%d)",
+                    len(to_summarize),
+                    keep,
+                    extra={"event": "rolling_summary", "session_id": session_id},
+                )
+                summary_agent = self._agent_factory(context)
+                summary_run = summary_agent.run(
+                    selected_model,
+                    [ai.user_message(summary_prompt)],
+                )
+                async with summary_run as s:
+                    async for _ in s:
+                        pass
+                    summary_text = str(s.output)
+
+                compressed_msg = ai.system_message(
+                    f"[Conversation summary — earlier context compressed]\n{summary_text}"
+                )
+                return [*system_msgs, compressed_msg, *recent]
+
+            def _unwrap_exception(exc: BaseException) -> BaseException:
+                """Return the first leaf exception from an ExceptionGroup."""
+                if isinstance(exc, ExceptionGroup):
+                    for sub in exc.exceptions:
+                        leaf = _unwrap_exception(sub)
+                        if leaf is not sub or not isinstance(sub, ExceptionGroup):
+                            return leaf
+                return exc
+
+            def _classify_exc(exc: BaseException) -> tuple[bool, bool, bool]:
+                """Return (is_rate_limit, is_too_large, is_daily_limit)."""
+                root = _unwrap_exception(exc)
+                is_rl = isinstance(root, ai.errors.ProviderRateLimitError)
+                is_tl = isinstance(root, ai.errors.ProviderRequestTooLargeError)
+                is_dl = False
+                if not is_rl and not is_tl:
+                    s = str(root)
+                    t = s.lower()
+                    # Daily/quota limits must be checked first — they're 429s but
+                    # retrying after 60s is pointless; surface a clear error instead.
+                    is_dl = (
+                        "tokens per day" in t or "daily" in t and "limit" in t
+                        or "tpd" in t or "quota" in t and "exceeded" in t
+                    )
+                    if not is_dl:
+                        # Rate-limit check must be evaluated before context-too-large —
+                        # Groq ITPM errors contain "token" + "limit" but are 429s not 413s.
+                        is_rl = (
+                            "429" in s or "rate limit" in t
+                            or "rate_limit" in t or "too many requests" in t
+                            or "tokens per minute" in t or "itpm" in t
+                        )
+                    # Only classify as context-too-large when neither rl nor dl matched.
+                    if not is_rl and not is_dl:
+                        is_tl = (
+                            "413" in s or "request too large" in t
+                            or "payload too large" in t or "context_length_exceeded" in t
+                            or "context length" in t or "maximum context" in t
+                        )
+                return is_rl, is_tl, is_dl
+
+            async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
+                nonlocal messages
+                # Keep counts to try in sequence when context is too large.
+                compression_schedule = [4, 2, 1]
+                compression_round = 0
+                tool_validation_retries = 0
+                for attempt in range(8):  # generous upper bound
+                    try:
+                        return await run_with(selected_model)
+                    except asyncio.CancelledError:
+                        raise
+                    except BaseException as exc:
+                        root_exc = _unwrap_exception(exc)
+                        # Model hallucinated an invalid tool name (e.g. from <type> syntax
+                        # in loaded skill content). Retry up to 2 times; usually self-corrects.
+                        if (
+                            isinstance(root_exc, ai.errors.ProviderAPIError)
+                            and "tool call validation failed" in str(root_exc).lower()
+                            and tool_validation_retries < 2
+                        ):
+                            tool_validation_retries += 1
+                            logger.warning(
+                                "Tool call validation failed (attempt %d/2), retrying: %s",
+                                tool_validation_retries,
+                                str(root_exc)[:200],
+                                extra={"event": "tool_validation_retry", "session_id": session_id},
+                            )
+                            await asyncio.sleep(0.5)
+                            continue
+                        is_rate_limit, is_too_large, is_daily_limit = _classify_exc(exc)
+                        if is_daily_limit:
+                            root_exc = _unwrap_exception(exc)
+                            logger.warning(
+                                "Daily token limit hit: %s: %s",
+                                type(root_exc).__name__,
+                                str(root_exc)[:300],
+                                extra={"event": "daily_limit_error", "session_id": session_id},
+                            )
+                            raise RuntimeError(
+                                "You've reached your provider's daily token limit. "
+                                "Please try again tomorrow or switch to a different model."
+                            ) from exc
+                        if is_too_large:
+                            if compression_round >= len(compression_schedule):
+                                raise RuntimeError(
+                                    "Conversation is too long for this model. "
+                                    "Please start a new conversation."
+                                ) from exc
+                            keep = compression_schedule[compression_round]
+                            compression_round += 1
+                            logger.info(
+                                "Context too large, compression round %d (keep=%d)",
+                                compression_round, keep,
+                                extra={"event": "rolling_summary_trigger", "session_id": session_id},
+                            )
+                            if on_status is not None:
+                                on_status(
+                                    "Conversation is too long — compressing history and retrying…"
+                                    if compression_round == 1
+                                    else "Still too long — compressing further…"
+                                )
+                            messages = await _summarize_history(
+                                selected_model, messages, keep_count=keep
+                            )
+                            # Wait for the ITPM window to reset before retrying.
+                            # The summary call consumed tokens in this minute; a 61s
+                            # pause ensures the next request lands in a fresh window.
+                            _ITPM_RESET_DELAY = 61
+                            for remaining in range(_ITPM_RESET_DELAY, 0, -1):
+                                if on_status is not None:
+                                    on_status(
+                                        f"History compressed — waiting for rate limit to reset ({remaining}s)…"
+                                    )
+                                await asyncio.sleep(1)
+                            continue
+                        if is_rate_limit:
+                            root_exc = _unwrap_exception(exc)
+                            logger.warning(
+                                "Rate limit hit, surfacing to client for retry: %s: %s",
+                                type(root_exc).__name__,
+                                str(root_exc)[:300],
+                                extra={"event": "rate_limit_error", "session_id": session_id},
+                            )
+                            raise RuntimeError("RATE_LIMIT_RETRY:60") from exc
+
+                        root = _unwrap_exception(exc)
+                        if isinstance(exc, ExceptionGroup):
+                            raise root from exc
+                        raise
+                raise RuntimeError("Unexpected retry exhaustion")
+
             try:
-                final_messages, assistant_text = await run_with(model)
+                final_messages, assistant_text = await run_with_retry(model)
+            except (RuntimeError, ValueError):
+                raise
             except Exception:
                 if fallback_model is None or provider_activity_seen:
                     raise
@@ -462,7 +643,7 @@ class SessionManager:
                         "fallback_model_id": fallback_model.id,
                     },
                 )
-                final_messages, assistant_text = await run_with(fallback_model)
+                final_messages, assistant_text = await run_with_retry(fallback_model)
 
             if regenerate_previous:
                 while len(final_messages) > 1 and final_messages[-2].role == "assistant":
@@ -568,5 +749,11 @@ class SessionManager:
                         "result_bytes": len(encoded_result),
                         "sources": citations,
                         "images": images,
+                        **(
+                            {"retrieval_result": result.result[:6000]}
+                            if result.tool_name == "retrieve_documents"
+                            and isinstance(result.result, str)
+                            else {}
+                        ),
                     },
                 )

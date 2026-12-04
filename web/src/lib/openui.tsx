@@ -26,32 +26,51 @@ type CompatibleTableProps = ComponentRenderProps<{
   rows?: Array<Array<string | number | boolean>>;
 }>;
 
+function stableContentKey(value: unknown): string {
+  const source = JSON.stringify(value) ?? String(value);
+  let hash = 2166136261;
+  for (const character of source) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 const compatibleTable = defineComponent({
   name: "Table",
   props: compatibleTableProps,
   description: "A table using column labels and optional row-oriented data.",
   component: ({ props, renderNode }: CompatibleTableProps) => {
-    const columns = props.columns.map((column) => column.props ?? {});
+    const columns = props.columns.map((column) => {
+      const data = column.props ?? {};
+      return { ...data, key: `column:${stableContentKey(data)}` };
+    });
     const columnData = columns.map((column) =>
       Array.isArray(column.data) ? column.data : [],
     );
     const rowCount = props.rows?.length ?? Math.max(0, ...columnData.map((data) => data.length));
+    const rowKeys = new Map<string, number>();
 
     return (
       <div className="max-w-full overflow-x-auto">
         <table className="w-full border-collapse text-left [&_th]:p-[10px_12px] [&_th]:border-b [&_th]:border-border [&_th]:align-top [&_td]:p-[10px_12px] [&_td]:border-b [&_td]:border-border [&_td]:align-top [&_th]:text-muted-foreground [&_th]:text-[0.875rem] [&_th]:font-semibold [.openui-generated-response_&_th]:p-[13px_16px] [.openui-generated-response_&_th]:leading-[1.55] [.openui-generated-response_&_td]:p-[13px_16px] [.openui-generated-response_&_td]:leading-[1.55]">
           <thead>
-            <tr>{columns.map((column, index) => <th key={index}>{String(column.label ?? "")}</th>)}</tr>
+            <tr>{columns.map((column) => <th key={column.key}>{String(column.label ?? "")}</th>)}</tr>
           </thead>
           <tbody>
-            {Array.from({ length: rowCount }, (_, rowIndex) => (
-              <tr key={rowIndex}>
+            {Array.from({ length: rowCount }, (_, rowIndex) => {
+              const values = columns.map((_column, columnIndex) => props.rows?.[rowIndex]?.[columnIndex] ?? columnData[columnIndex]?.[rowIndex] ?? "");
+              const baseKey = `row:${stableContentKey(values)}`;
+              const duplicateCount = rowKeys.get(baseKey) ?? 0;
+              rowKeys.set(baseKey, duplicateCount + 1);
+              return (
+              <tr key={duplicateCount === 0 ? baseKey : `${baseKey}:${duplicateCount}`}>
                 {columns.map((_column, columnIndex) => {
-                  const value = props.rows?.[rowIndex]?.[columnIndex] ?? columnData[columnIndex]?.[rowIndex] ?? "";
-                  return <td key={columnIndex}>{renderNode(value)}</td>;
+                  return <td key={_column.key}>{renderNode(values[columnIndex])}</td>;
                 })}
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

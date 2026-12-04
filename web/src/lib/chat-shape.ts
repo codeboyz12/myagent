@@ -69,6 +69,7 @@ export const toolActivitySchema = z.object({
   tool_name: z.string(),
   arguments: z.record(z.string(), z.unknown()),
   status: z.enum(["running", "completed", "error"]),
+  retrieval_result: z.string().nullish(),
   sources: z.array(z.object({
     url: z.string().url().refine((value) => value.startsWith("https://") || value.startsWith("http://")),
     title: z.string().optional(),
@@ -115,7 +116,9 @@ export type SessionSummary = z.infer<typeof sessionSummarySchema>;
 export type SessionHistory = z.infer<typeof sessionHistorySchema>;
 
 export function toUIMessages(history: SessionHistory): UIMessage[] {
-  return history.messages.map((message) => ({
+  return [...history.messages]
+    .sort((left, right) => left.index - right.index)
+    .map((message) => ({
     id: `${history.session_id}-${message.index}`,
     role: message.role,
     parts: [
@@ -126,7 +129,7 @@ export function toUIMessages(history: SessionHistory): UIMessage[] {
         data: activity,
       })),
     ],
-  }));
+    }));
 }
 
 export function getMessageText(message: UIMessage | undefined): string {

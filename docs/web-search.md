@@ -4,17 +4,17 @@ The agent backend is the existing Python AI SDK agent. MCP tools are attached at
 
 ## Start local SearXNG
 
-Docker Compose binds SearXNG to loopback only. JSON search output is enabled in docker/searxng/settings.yml; the Compose health check verifies the local HTTP service.
+The main Docker Compose stack includes SearXNG and binds its host port to loopback only. JSON search output is enabled in docker/searxng/settings.yml; the API waits for SearXNG's health check and connects to it over the Compose network.
 
-    SEARXNG_SECRET="$(openssl rand -hex 32)" docker compose -f compose.searxng.yml up -d
-    docker compose -f compose.searxng.yml ps
+    SEARXNG_SECRET="$(openssl rand -hex 32)" docker compose up -d
+    docker compose ps
     curl --fail 'http://127.0.0.1:8080/search?q=SearXNG&format=json'
 
 Stop it with:
 
-    docker compose -f compose.searxng.yml down
+    docker compose down
 
-The default port is 8080. Set SEARXNG_PORT to use another free host port and set SEARXNG_URL to the same URL in the backend environment. SEARXNG_URL, tool timeout/content limits, and the mcp-searxng executable/arguments are configurable through .env; see .env.example. The generated SEARXNG_SECRET is passed to the official image. Keep this service bound to localhost unless you add an authenticated reverse proxy.
+The default host port is 8080. Set SEARXNG_PORT to use another free host port; the API container always uses `http://searxng:8080` on the internal Compose network. For running the backend outside Compose, set `SEARXNG_URL` in `.env` to the host URL. Tool timeout/content limits and the mcp-searxng executable/arguments are configurable through `.env`; see `.env.example`. The generated `SEARXNG_SECRET` is passed to the official image. Keep this service bound to localhost unless you add an authenticated reverse proxy.
 
 The Compose health status checks SearXNG HTTP availability. A live query additionally tests JSON output and upstream engine connectivity. If health is good but searches fail, inspect docker compose logs and confirm JSON is enabled with curl.
 

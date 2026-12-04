@@ -1,15 +1,8 @@
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
-import { z } from "zod";
 
-import { chatRequestSchema, toolActivitySchema } from "@/lib/chat-shape";
+import { chatRequestSchema } from "@/lib/chat-shape";
+import { parseBackendStreamEvent } from "@/lib/chat-stream";
 import { apiError, callBackend, relayBackendResponse, requireSameOrigin, unavailableResponse } from "@/lib/server/backend";
-
-const streamEventSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("text_delta"), delta: z.string() }),
-  z.object({ type: z.literal("tool_activity"), activity: toolActivitySchema }),
-  z.object({ type: z.literal("complete"), response: z.string(), tool_events: z.array(toolActivitySchema).default([]), usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative(), tokens_per_second: z.number().nonnegative() }).optional() }),
-  z.object({ type: z.literal("error"), detail: z.string() }),
-]);
 
 function processEventData(data: string[], processLine: (line: string) => void): void {
   if (data.length === 0) return;
@@ -67,9 +60,7 @@ export async function POST(request: Request): Promise<Response> {
 
         const processLine = (line: string) => {
           if (!line.trim()) return;
-          const result = streamEventSchema.safeParse(JSON.parse(line));
-          if (!result.success) throw new Error("The myagent service returned an invalid stream event.");
-          const event = result.data;
+          const event = parseBackendStreamEvent(line);
           if (event.type === "text_delta") {
             if (!textId) {
               textId = crypto.randomUUID();
@@ -78,6 +69,10 @@ export async function POST(request: Request): Promise<Response> {
             streamedText = true;
             writer.write({ type: "text-delta", id: textId, delta: event.delta });
           } else if (event.type === "tool_activity") {
+            if (textId) {
+              writer.write({ type: "text-end", id: textId });
+              textId = null;
+            }
             writer.write({ type: "data-tool-activity", id: event.activity.tool_call_id, data: event.activity });
           } else if (event.type === "complete") {
             for (const activity of event.tool_events) {
@@ -89,6 +84,8 @@ export async function POST(request: Request): Promise<Response> {
               writer.write({ type: "text-delta", id: textId, delta: event.response });
             }
             if (event.usage) writer.write({ type: "data-turn-usage", data: event.usage });
+          } else if (event.type === "status_update") {
+            writer.write({ type: "data-status-update", data: { message: event.message } });
           } else {
             finishReason = "error";
             writer.write({ type: "error", errorText: event.detail });
@@ -126,6 +123,14 @@ export async function POST(request: Request): Promise<Response> {
             else if (buffer.trim()) processLine(buffer);
           }
           if (isSse) processSseLine("");
+        } catch (reason) {
+          finishReason = "error";
+          if (!request.signal.aborted) {
+            writer.write({
+              type: "error",
+              errorText: reason instanceof Error ? reason.message : "The myagent service returned an invalid stream event.",
+            });
+          }
         } finally {
           reader.releaseLock();
         }

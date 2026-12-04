@@ -1,4 +1,26 @@
 services:
+  searxng:
+    image: searxng/searxng:2026.11.9-57ff753ad
+    container_name: myagent-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8080}:8080"
+    environment:
+      SEARXNG_SETTINGS_PATH: /etc/searxng/settings.yml
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-myagent-local-development-only}
+    volumes:
+      - ./docker/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   qdrant:
     image: qdrant/qdrant:v1.15.1
     ports:
@@ -24,6 +46,7 @@ services:
     env_file: .env
     environment:
       VECTOR_SERVICE_URL: http://vector-service:8000
+      SEARXNG_URL: http://searxng:8080
       MYAGENT_API_HOST: 0.0.0.0
       MYAGENT_API_PORT: 5000
       MYAGENT_SIGNUP_ENABLED: "true"
@@ -33,7 +56,10 @@ services:
     volumes:
       - agent_data:/root/.myagent
     depends_on:
-      - vector-service
+      vector-service:
+        condition: service_started
+      searxng:
+        condition: service_healthy
     restart: unless-stopped
 
   web:

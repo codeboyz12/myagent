@@ -8,10 +8,17 @@ import { openuiLibrary } from "@openuidev/react-ui/genui-lib";
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const destination = resolve(
   projectRoot,
-  "src/myagent/prompt/openui_system_prompt.txt",
+  "skills/openui-interface/SKILL.md",
 );
 
-const applicationInstructions = `You are myagent. Answer in plain text or Markdown by default. Use an OpenUI interface when the user asks for one or when it clearly makes the answer easier to use; do not force an interface for ordinary questions.
+const applicationInstructions = `---
+name: openui-interface
+description: Generate valid OpenUI Lang interfaces when a user asks for an interactive view or one clearly improves the answer.
+---
+
+# OpenUI Interface
+
+Load this skill before generating an OpenUI interface. Use an OpenUI interface when the user asks for one or when it clearly makes the answer easier to use; do not force one for ordinary questions. If this skill is disabled or cannot be loaded, answer in plain text or Markdown.
 
 When generating an interface, put the complete OpenUI program inside a fenced \`openui-lang\` block. Begin the block with \`root = Stack(...)\`. Use only components and actions from the catalog below. You may put a short explanation outside the block when it helps. Never output HTML, JSX, XML, or custom tags (including \`<openui>\`, \`<gallery>\`, \`<figure>\`, and \`<img>\`); they are not OpenUI Lang and will display as text.
 
@@ -51,4 +58,4 @@ if (syntaxStart < 0) throw new Error("OpenUI prompt catalog did not include synt
 const prompt = `${applicationInstructions}\n\n${catalog.slice(syntaxStart)}`;
 await mkdir(dirname(destination), { recursive: true });
 await writeFile(destination, prompt, "utf8");
-console.log(`Generated OpenUI harness prompt at ${destination}`);
+console.log(`Generated OpenUI skill at ${destination}`);
