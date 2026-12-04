@@ -373,6 +373,7 @@ class HistoryMessage(BaseModel):
     role: str
     content: str
     tool_events: list[ToolActivity] = Field(default_factory=list)
+    injection_flagged: bool = False
 
 
 class SessionHistoryResponse(BaseModel):
@@ -2561,16 +2562,32 @@ def create_app(
     ) -> SessionHistoryResponse:
         manager = sessions_for(owner_id)
         try:
-            state = manager.load_session_for_display(session_id)
+            raw_messages = manager.store.load_messages_for_display(owner_id, session_id)
         except SessionNotFound as error:
             raise HTTPException(status_code=404, detail="Session not found.") from error
         except SessionBusy as error:
             raise HTTPException(status_code=409, detail="Session is busy.") from error
-        messages = [
-            HistoryMessage(index=index, role=message.role, content=message.text)
-            for index, message in enumerate(state.messages)
-            if message.text
-        ]
+
+        def _extract_text(data: dict) -> str:
+            for part in data.get("parts", []):
+                if part.get("kind") == "text":
+                    return part.get("text", "")
+            for block in data.get("content", []):
+                if block.get("type") == "text":
+                    return block.get("text", "")
+            return ""
+
+        messages: list[HistoryMessage] = []
+        for index, data in enumerate(raw_messages):
+            text = _extract_text(data)
+            if not text:
+                continue
+            messages.append(HistoryMessage(
+                index=index,
+                role=data["role"],
+                content=text,
+                injection_flagged=bool(data.get("injection_flags")),
+            ))
         assistant_indexes_by_hash: dict[str, list[int]] = {}
         for index, message in enumerate(messages):
             if message.role == "assistant":

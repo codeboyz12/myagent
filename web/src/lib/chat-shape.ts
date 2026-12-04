@@ -98,6 +98,7 @@ export const sessionHistorySchema = z.object({
       role: z.enum(["user", "assistant"]),
       content: z.string(),
       tool_events: z.array(toolActivitySchema).default([]),
+      injection_flagged: z.boolean().default(false),
     }),
   ),
 });
@@ -119,16 +120,19 @@ export function toUIMessages(history: SessionHistory): UIMessage[] {
   return [...history.messages]
     .sort((left, right) => left.index - right.index)
     .map((message) => ({
-    id: `${history.session_id}-${message.index}`,
-    role: message.role,
-    parts: [
-      { type: "text", text: message.content },
-      ...message.tool_events.map((activity) => ({
-        type: "data-tool-activity" as const,
-        id: activity.tool_call_id,
-        data: activity,
-      })),
-    ],
+      id: `${history.session_id}-${message.index}`,
+      role: message.role,
+      parts: [
+        { type: "text", text: message.content },
+        ...message.tool_events.map((activity) => ({
+          type: "data-tool-activity" as const,
+          id: activity.tool_call_id,
+          data: activity,
+        })),
+        ...(message.injection_flagged
+          ? [{ type: "data-injection-flag" as const, data: {} }]
+          : []),
+      ],
     }));
 }
 

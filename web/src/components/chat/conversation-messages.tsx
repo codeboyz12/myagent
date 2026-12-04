@@ -101,14 +101,20 @@ const ConversationMessage = memo(function ConversationMessage({
   const isUser = message.role === "user";
   const timeline = projectMessageTimeline(message);
   const usage = isUser ? null : getTurnUsage(message);
+  const injectionFlagged = isUser && message.parts.some((p) => p.type === "data-injection-flag");
   if (timeline.length === 0) return null;
 
   return (
     <MessageScrollerItem messageId={message.id} scrollAnchor={isUser}>
       <Message className="flex items-start gap-3" align={isUser ? "end" : "start"}>
         <MessageContent className={`message-content min-w-0 max-w-[84%] text-left max-[760px]:max-w-[91%] max-[560px]:max-w-[94%]${isUser ? " user-message w-fit ml-auto p-[12px_15px] border border-border rounded-[16px_4px_16px_16px] bg-accent" : " assistant-message pt-0"}`}>
-          <MessageHeader className="m-[2px_0_7px] text-[10px] font-[550] tracking-[.02em] text-muted-foreground">
+          <MessageHeader className="m-[2px_0_7px] flex items-center gap-2 text-[10px] font-[550] tracking-[.02em] text-muted-foreground">
             {isUser ? "You" : "myagent"}
+            {injectionFlagged && (
+              <span className="inline-flex items-center gap-1 rounded-sm border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-amber-500" title="This message matched prompt injection patterns and was flagged before reaching the AI.">
+                ⚠ Flagged
+              </span>
+            )}
           </MessageHeader>
           <div className="grid min-w-0 gap-2">
             {timeline.map((part) => part.type === "tool-activities" ? (
