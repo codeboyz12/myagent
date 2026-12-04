@@ -530,12 +530,30 @@ class SessionManager:
                 # Keep counts to try in sequence when context is too large.
                 compression_schedule = [4, 2, 1]
                 compression_round = 0
+                tool_validation_retries = 0
                 for attempt in range(8):  # generous upper bound
                     try:
                         return await run_with(selected_model)
                     except asyncio.CancelledError:
                         raise
                     except BaseException as exc:
+                        root_exc = _unwrap_exception(exc)
+                        # Model hallucinated an invalid tool name (e.g. from <type> syntax
+                        # in loaded skill content). Retry up to 2 times; usually self-corrects.
+                        if (
+                            isinstance(root_exc, ai.errors.ProviderAPIError)
+                            and "tool call validation failed" in str(root_exc).lower()
+                            and tool_validation_retries < 2
+                        ):
+                            tool_validation_retries += 1
+                            logger.warning(
+                                "Tool call validation failed (attempt %d/2), retrying: %s",
+                                tool_validation_retries,
+                                str(root_exc)[:200],
+                                extra={"event": "tool_validation_retry", "session_id": session_id},
+                            )
+                            await asyncio.sleep(0.5)
+                            continue
                         is_rate_limit, is_too_large, is_daily_limit = _classify_exc(exc)
                         if is_daily_limit:
                             root_exc = _unwrap_exception(exc)
