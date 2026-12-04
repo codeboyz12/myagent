@@ -1,22 +1,32 @@
 # myagent
 
-A modular, extensible LLM Agent framework built with Python. `myagent` provides a FastAPI backend, a Next.js chat interface, durable multi-user sessions, skill-based capability extension, RAG document retrieval, and a local CLI — all backed by an OpenAI-compatible model provider of your choice.
+> *A personal research project exploring what it takes to build an LLM agent that reasons, retrieves, and persuades — from scratch.*
 
 ---
 
-## Table of Contents
+## Why This Exists
 
-- [Architecture](#architecture)
-- [Services](#services)
-- [Features](#features)
-- [Skills](#skills)
-- [Tools](#tools)
-- [API Endpoints](#api-endpoints)
-- [Quick Start (Docker Compose)](#quick-start-docker-compose)
-- [Manual Setup](#manual-setup)
-- [Environment Variables](#environment-variables)
-- [Development History](#development-history)
-- [Design Principles](#design-principles)
+This project started from two questions that kept coming up:
+
+**1. How does an agentic system actually work end-to-end?**
+Not the wrapper-around-an-API kind — the kind where the model decides what to do next, picks up tools on its own, and handles things going wrong mid-flight. Building `myagent` from the ground up was the only way to really understand the loop: tool calling, skill discovery, session state, error recovery, context compression — all of it.
+
+**2. Can an LLM be taught context-aware persuasion?**
+Sales and advisory conversations are nuanced. A good advisor doesn't just answer questions — they discover what the user actually needs, build a mental model of them over time, then surface relevant comparisons or objections at the right moment. The hypothesis here is that this kind of behavior can be encoded as *loadable skills*: Markdown instruction sets the agent finds and applies when the conversation calls for it, rather than baking every behavior into a monolithic prompt.
+
+The result is a full-stack agent framework with a FastAPI backend, Next.js chat UI, RAG document retrieval, private web search, and a skill system designed around the persuasion use case — but general enough to extend to anything.
+
+---
+
+## What It Can Do
+
+- **Multi-turn conversations** with durable session history (survives restarts, isolates between users)
+- **Tool calling loop** — the LLM decides when to search the web, read documents, load skills, or look up persona data
+- **Skill system** — the agent discovers and loads Markdown instruction sets at runtime; skills cover persuasion tactics, needs discovery, objection handling, UI generation, and conversational style
+- **Persona memory** — structured per-user profiles (goals, interests, priorities, pain points, objections) built up incrementally across turns
+- **RAG retrieval** — upload product sheets, documents, or reference material; the agent queries them semantically during conversations
+- **Private web search** — SearXNG runs locally; no queries leave to third-party search APIs
+- **OpenUI interfaces** — the agent generates interactive visual components inline when a table or form beats a wall of text
 
 ---
 
@@ -27,235 +37,109 @@ A modular, extensible LLM Agent framework built with Python. `myagent` provides 
                                   |
                          ┌────────▼────────┐
                          │   Next.js Web   │  :3000
-                         │   (web/)        │
+                         │  (chat UI/BFF)  │
                          └────────┬────────┘
-                                  │ HTTP
+                                  │ HTTP / SSE
                          ┌────────▼────────┐
                          │  FastAPI (api)  │  :5000
                          │  myagent-api    │
                          └──┬──────────┬───┘
                             │          │
               ┌─────────────▼──┐  ┌────▼──────────────┐
-              │  Session Mgr   │  │  Agent (AI SDK)    │
-              │  SQLite        │  │  Tool + Skill Loop │
+              │  Session Mgr   │  │  Agent Loop        │
+              │  SQLite (WAL)  │  │  Tool + Skill Loop │
               └────────────────┘  └──┬──────────────┬──┘
                                      │              │
                      ┌───────────────▼──┐  ┌────────▼────────────┐
-                     │  Tool Registry   │  │  MCP Servers         │
-                     │  (filesystem,    │  │  (SearXNG web search)│
-                     │   persona, RAG,  │  └─────────────────────┘
-                     │   skills)        │
+                     │  Tool Registry   │  │  MCP (SearXNG)       │
+                     │  filesystem      │  │  web search + fetch  │
+                     │  persona, RAG    │  └─────────────────────┘
+                     │  skills          │
                      └───────┬──────────┘
                              │
               ┌──────────────▼──────────────┐
               │  Vector Service  :8000       │
-              │  (HuggingFace embeddings)   │
+              │  HuggingFace embeddings      │
               └──────────────┬──────────────┘
                              │
               ┌──────────────▼──────────────┐
               │  Qdrant  :6333               │
-              │  (vector store)              │
+              │  vector store                │
               └─────────────────────────────┘
 
               ┌──────────────────────────────┐
               │  SearXNG  :8080              │
-              │  (private web search)        │
+              │  private web search          │
               └──────────────────────────────┘
 ```
 
-**Data stores:**
-- `~/.myagent/sessions.sqlite3` — session history, turns, audit events
+**Persistent stores:**
+- `~/.myagent/sessions.sqlite3` — conversation history, turns, audit events
 - `~/.myagent/auth.sqlite3` — accounts, hashed tokens
-- `~/.myagent/settings.sqlite3` — per-user model/provider settings (API keys encrypted)
+- `~/.myagent/settings.sqlite3` — per-user model/provider settings (API keys encrypted at rest)
 - `qdrant_storage` Docker volume — document embeddings
 
 ---
 
 ## Services
 
-| Service | Image / Build | Default Port | Purpose |
+| Service | Stack | Port | Role |
 |---|---|---|---|
-| `api` | `./` (Python) | `127.0.0.1:5000` | FastAPI agent backend |
-| `web` | `./web` (Next.js) | `0.0.0.0:3000` | Chat UI (BFF pattern) |
-| `vector-service` | `./services/vector-service` | internal `8000` | Embedding + retrieval service |
-| `qdrant` | `qdrant/qdrant:v1.15.1` | `127.0.0.1:6333` | Vector database |
-| `searxng` | `searxng/searxng:2026.11.9` | `127.0.0.1:8080` | Private web search (MCP) |
+| `api` | Python / FastAPI | `127.0.0.1:5000` | Agent backend, session management, auth |
+| `web` | Next.js 15 / React 19 | `0.0.0.0:3000` | Chat UI with streaming SSE |
+| `vector-service` | Python / FastAPI | internal `8000` | Embedding + semantic retrieval |
+| `qdrant` | Qdrant v1.15 | `127.0.0.1:6333` | Vector database |
+| `searxng` | SearXNG | `127.0.0.1:8080` | Private web search (MCP) |
 
 ---
 
-## Features
+## The Skill System
 
-### Agent & Skill System
-- **Iterative tool-calling agent loop** — the LLM decides which tools and skills to invoke on each turn.
-- **Skill discovery and loading** — the agent calls `list_skills` and `load_skill` to fetch Markdown instruction sets at runtime; skills are only loaded when relevant.
-- **Multi-skill orchestration** — multiple skills can be active within a single conversation turn.
-- **System/built-in skills** — Codex-compatible skills from `$CODEX_HOME/skills/.system` are auto-discovered with the `system/` prefix (e.g. `system/imagegen`).
-- **OpenUI skill** — the agent generates interactive HTML views when appropriate and loads the `openui-interface` built-in skill automatically.
+The core design bet: instead of hardcoding every behavior into the system prompt, give the agent a *skill library* it can browse and load on demand. When the user asks for help choosing between products, the agent loads `comparative-persuasion`. When it senses objections, it loads `objection-handling`. Skills are plain Markdown files — easy to write, easy to swap.
 
-### Session Management
-- **Durable multi-user sessions** stored in SQLite (WAL mode); history survives service restarts.
-- **Owner-scoped isolation** — each user's sessions, workspaces, and personas are stored under a SHA-256-derived path.
-- **Session-scoped workspaces** — optional `--session-scoped-context` mode places each session's files in an isolated subdirectory.
-- **Idempotent message requests** — send `Idempotency-Key` header to safely retry completed requests.
-- **Concurrent request protection** — a second request to a busy session returns `409`.
-- **Turn audit log** — every tool call, result, sources, and images are recorded per turn; accessible via `GET /sessions/{id}/messages` and CLI `--audit-session`.
-- **Response regeneration** — clients can request the last assistant turn be regenerated.
-
-### Authentication
-- **Database-issued bearer tokens** — `POST /auth/signup` and `POST /auth/signin` issue 24-hour tokens stored hashed in SQLite.
-- **Signup rate limiting** — 5 attempts/IP/hour; signin limited by both IP (30/15 min) and normalized email (10/15 min).
-- **Operator static tokens** — `MYAGENT_API_TOKENS` JSON map for pre-issued tokens that bypass the database.
-- **Signup gating** — `MYAGENT_SIGNUP_ENABLED=true` required to open registration; off by default.
-
-### Model Provider Settings
-- **Per-user OpenAI-compatible providers** — users add, edit, enable/disable, and select their own endpoints from the Settings page.
-- **Encrypted API key storage** — provider keys are encrypted with `MYAGENT_SETTINGS_ENCRYPTION_KEY` (Fernet); never returned by the API.
-- **Model catalog caching** — provider model lists are cached for 3 minutes; display aliases supported.
-- **Reasoning effort control** — configurable per-provider as `default`, `low`, `medium`, or `high`.
-- **Model controls** — per-model provider-specific parameter overrides (e.g. `temperature`, custom parameters).
-- **Model fallback** — `MYAGENT_FALLBACK_*` vars configure a secondary model used when the primary fails before producing output.
-- **ChatGPT plan OAuth** — users can connect their ChatGPT subscription via OAuth for plan-based usage.
-- **Private endpoint support** — `MYAGENT_ALLOW_PRIVATE_MODEL_ENDPOINTS=true` permits connections to LAN/localhost model servers.
-
-### RAG (Retrieval-Augmented Generation)
-- **Document upload API** — `POST /vector/documents/upload` accepts files up to 20 MB; chunked and embedded by the vector service.
-- **Semantic retrieval tool** — the agent calls `retrieve_documents(query, top_k, score_threshold)` during turns.
-- **Vector service** — standalone FastAPI microservice (`services/vector-service`) handles HuggingFace embedding and Qdrant queries.
-- **Source citations** — web search results include URL+title citations stored in the audit log and surfaced in the UI.
-
-### Web Search (SearXNG)
-- **Private SearXNG instance** — runs in Docker, accessible only on localhost.
-- **MCP-based integration** — the agent uses `searxng_web_search` and `web_url_read` tools provided by the `mcp-searxng` MCP server.
-- **Image search** — categories including `images` extract image results surfaced in the UI.
-- **Availability signalling** — when SearXNG is configured but unavailable, the agent is instructed not to present unverifiable information as fact.
-
-### Resilience & Error Handling
-- **Rolling summary / context compression** — when a model returns a context-too-large (413) error, the agent automatically compresses older conversation turns into a summary system message and retries (up to 3 compression rounds: keep 4 → 2 → 1 recent turns).
-- **Rate limit handling** — 429 errors surface a `RATE_LIMIT_RETRY:60` sentinel to the frontend; daily token-quota errors surface a human-readable message without retrying.
-- **Tool validation retry** — when the model hallucinates an invalid tool name (common with `<type>` syntax in loaded skill content), the agent retries up to 2 times.
-- **ExceptionGroup unwrapping** — `BaseException` / `ExceptionGroup` from the AI SDK's `TaskGroup` are unwrapped before classifying errors, preventing 429/413 misclassification.
-- **Partial text persistence** — streamed text chunks are appended to storage as they arrive; partial output survives interruption.
-
-### Usage Analytics
-- **Per-turn usage tracking** — model ID, invocation index, duration (ms), and status (`running`, `success`, `error`, `cancelled`) recorded per request.
-- **Analytics endpoint** — `GET /usage/analytics` returns aggregated daily usage data.
-
-### Local CLI
-- **Interactive terminal chat** — `uv run myagent` starts a REPL session.
-- **Session resume** — `--session <id>` reopens a previous conversation.
-- **Session listing** — `--list-sessions` shows all saved sessions.
-- **Audit view** — `--audit-session <id>` shows tool calls and results.
-- **Database cleanup** — `uv run myagent-clean-db` clears all session data (with confirmation).
-
----
-
-## Skills
-
-Skills are Markdown instruction files in `skills/<name>/SKILL.md`. The LLM discovers and loads them at runtime using the `list_skills` / `load_skill` tools.
-
-| Skill | Description |
+| Skill | Purpose |
 |---|---|
-| `persona-manager` | Understand and maintain structured persona information (goals, interests, priorities, preferences, pain points, objections) for conversation partners. |
-| `comparative-persuasion` | Present fair, evidence-based comparisons between similar products or alternatives using relevant criteria. |
-| `relevance-persuasion` | Explain how a product, service, or idea relates to a person's explicitly stated needs and goals. |
-| `human-chat` | Conversational short-reply style for casual multi-turn chat; keeps responses concise and natural. |
-| `needs-discovery` | Guide structured discovery of a person's underlying needs and priorities. |
-| `objection-handling` | Address concerns or objections about a product, service, or idea constructively. |
-| `openui-interface` | Generate interactive HTML/CSS/JS views inline in the chat when a visual response is more useful than text. |
+| `persona-manager` | Build and maintain a structured profile of the user — goals, interests, priorities, pain points, and objections — updated incrementally as the conversation reveals more |
+| `needs-discovery` | Guide structured discovery of a person's underlying needs before proposing anything |
+| `comparative-persuasion` | Present fair, evidence-based comparisons between options using criteria relevant to the user's known priorities |
+| `relevance-persuasion` | Connect a product, service, or idea directly to the user's explicitly stated needs and goals |
+| `objection-handling` | Surface and address concerns constructively, without dismissing them |
+| `human-chat` | Switch to a natural, concise conversational style for casual exchanges |
+| `openui-interface` | Generate interactive HTML/CSS/JS views inline when a visual component beats a text answer |
+
+Skills live in `skills/<name>/SKILL.md`. The agent discovers them via `list_skills` and loads them via `load_skill` — no hardcoded routing.
 
 ---
 
 ## Tools
 
-The agent's tool registry exposes these tools to the LLM:
+The LLM has access to these tools during every turn:
 
-| Tool | Description |
+| Tool | What it does |
 |---|---|
-| `list_files` | List files and folders inside the session workspace |
-| `read_file` | Read lines from a file in the allowed workspace |
-| `list_skills` | Discover available skills and their descriptions |
-| `load_skill` | Load a skill's Markdown instructions (with a user-facing reason) |
-| `retrieve_documents` | Semantic search over the vector store (`query`, `top_k`, `score_threshold`) |
-| `get_persona` | Retrieve a persona profile by ID |
-| `list_personas` | List persona profile IDs available in this session |
-| `update_persona` | Store an explicitly shared persona attribute (`goals`, `interests`, `priorities`, `preferences`, `pain_points`, `objections`) with confidence and evidence |
-| `delete_persona` | Delete a persona profile |
-| `searxng_web_search` | Live web search via MCP SearXNG (when configured) |
-| `web_url_read` | Fetch and read a web URL via MCP SearXNG |
+| `list_skills` | Browse available skills and their descriptions |
+| `load_skill` | Load a skill's full instructions into context |
+| `get_persona` / `list_personas` | Retrieve stored persona profiles |
+| `update_persona` | Store a newly learned attribute (goal, objection, preference, etc.) with confidence and evidence |
+| `delete_persona` | Remove a persona profile |
+| `retrieve_documents` | Semantic search over uploaded documents |
+| `list_files` / `read_file` | Browse and read files in the session workspace |
+| `searxng_web_search` | Live web search via private SearXNG |
+| `web_url_read` | Fetch and read a URL |
 
-MCP tools are appended automatically when MCP servers are configured by the user.
+Custom MCP servers can be added per-user from the Settings page.
 
 ---
 
-## API Endpoints
+## Resilience
 
-All session and settings routes require `Authorization: Bearer <token>`. Health, signup, and signin are public.
+One of the more interesting engineering problems was making the agent loop survive real-world provider failures gracefully. Things that break in production:
 
-### Authentication
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/auth/signup` | Register an account; returns a bearer token (`MYAGENT_SIGNUP_ENABLED=true` required) |
-| `POST` | `/auth/signin` | Verify credentials; returns a bearer token |
-| `POST` | `/auth/signout` | Revoke the current token |
-
-### Sessions
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/sessions` | Create a new session |
-| `GET` | `/sessions` | List the owner's sessions |
-| `DELETE` | `/sessions` | Delete all sessions for the owner |
-| `GET` | `/sessions/{session_id}` | Get session status |
-| `PATCH` | `/sessions/{session_id}` | Rename a session |
-| `DELETE` | `/sessions/{session_id}` | Delete session and its history |
-| `POST` | `/sessions/{session_id}/messages` | Send a message and receive the agent's response |
-| `GET` | `/sessions/{session_id}/messages` | Read conversation history with tool events |
-
-### Model & Provider Settings
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/settings/model` | Get the active model selection |
-| `PUT` | `/settings/model` | Save model settings |
-| `PATCH` | `/settings/model/selection` | Switch the active model |
-| `PATCH` | `/settings/model/controls` | Update model-specific controls |
-| `POST` | `/settings/model/discover` | Fetch model catalog from a provider endpoint |
-| `GET` | `/models` | List available models for the active provider |
-| `GET` | `/settings/providers` | List configured providers |
-| `POST` | `/settings/providers` | Add a new provider |
-| `PUT` | `/settings/providers/{provider_id}` | Update a provider |
-| `PATCH` | `/settings/providers/active` | Set the active provider |
-| `PATCH` | `/settings/providers/{provider_id}/enabled` | Enable or disable a provider |
-| `DELETE` | `/settings/providers/{provider_id}` | Remove a provider |
-
-### Agent Settings
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/settings/agent-instruction` | Get the custom system prompt |
-| `PUT` | `/settings/agent-instruction` | Update the custom system prompt |
-| `GET` | `/settings/agent-library` | Get the agent library (skills, personas) |
-| `PUT` | `/settings/agent-library` | Update the agent library |
-| `GET` | `/settings/mcp-servers` | List configured MCP servers |
-| `PUT` | `/settings/mcp-servers` | Update MCP server configuration |
-| `POST` | `/settings/mcp-servers/check` | Check MCP server connectivity |
-| `GET` | `/settings/chatgpt-plan` | Get ChatGPT plan connection status |
-| `POST` | `/settings/chatgpt-plan/authorize` | Initiate ChatGPT OAuth flow |
-| `GET` | `/auth/chatgpt/callback` | OAuth callback for ChatGPT plan |
-
-### RAG & Documents
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/vector/documents/upload` | Upload a document (max 20 MB) for embedding |
-
-### Other
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/health` | Service health check |
-| `GET` | `/usage/analytics` | Usage analytics summary |
+- **Context too large (413)** — The agent automatically compresses old conversation turns into a rolling summary and retries. Up to 3 compression rounds (keep 4 → 2 → 1 recent turns), with a 61-second wait between to let the ITPM window reset.
+- **Rate limit (429 / TPM)** — Surfaced to the frontend as `RATE_LIMIT_RETRY:60`; the UI counts down and retries automatically.
+- **Daily token quota (TPD)** — Detected separately from TPM rate limits and surfaced as a clear user-facing error. No pointless retry loop.
+- **Tool name hallucination** — When the model hallucinates an invalid tool name (often caused by `<type>` syntax in loaded skill content), the agent retries up to 2 times. Usually self-corrects on the second attempt.
+- **ExceptionGroup unwrapping** — The AI SDK wraps errors in `ExceptionGroup` / `TaskGroup`. Without unwrapping these before classifying errors, 429s and 413s were misidentified and caused infinite loops.
 
 ---
 
@@ -265,93 +149,53 @@ All session and settings routes require `Authorization: Bearer <token>`. Health,
 git clone https://github.com/codeboyz12/myagent.git
 cd myagent
 
-# Copy and configure environment
+# Configure environment
 cp .env.example .env
-# Edit .env — at minimum set MYAGENT_SETTINGS_ENCRYPTION_KEY (see below)
 
-# Generate an encryption key
+# Generate an encryption key for stored API keys
 uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
+# → paste result into .env as MYAGENT_SETTINGS_ENCRYPTION_KEY
 
-# Start all services
+# Start everything
 docker compose up -d
 
-# Create the first account (signup is enabled by default in compose.yaml)
+# Create the first account
 curl -s -X POST http://127.0.0.1:5000/auth/signup \
   -H 'Content-Type: application/json' \
   -d '{"email":"you@example.com","password":"a-long-unique-passphrase"}'
 
-# Open the web UI
+# Open the UI
 open http://localhost:3000
 ```
 
-The compose stack sets `MYAGENT_SIGNUP_ENABLED=true` automatically. After creating your account, you can disable signup again by editing `compose.yaml` or setting the env var to `false`.
-
-### Service health
-
 ```bash
+# Check all services are healthy
 docker compose ps
 curl http://127.0.0.1:5000/health
-```
-
-### Logs
-
-```bash
-docker compose logs -f api
-docker compose logs -f vector-service
 ```
 
 ---
 
 ## Manual Setup
 
-### Requirements
-
-- Python 3.12+ and [uv](https://docs.astral.sh/uv/)
-- Node.js 18+ (for the web UI)
-- An OpenAI-compatible LLM provider (Groq, OpenAI, Ollama, etc.)
-
-### Install
+**Requirements:** Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 18+
 
 ```bash
-git clone https://github.com/codeboyz12/myagent.git
-cd myagent
 uv sync
-cp .env.example .env
-# Edit .env
-```
+cp .env.example .env   # edit at minimum MYAGENT_SETTINGS_ENCRYPTION_KEY
 
-### Run the API
+# API
+uv run myagent-api     # → http://127.0.0.1:5000
 
-```bash
-uv run myagent-api
-# listens on http://127.0.0.1:5000
-```
+# Web UI
+cd web && npm install && npm run dev   # → http://localhost:3000
 
-### Run the web UI
-
-```bash
-cd web
-npm install
-cp .env.example .env.local
-# Set MYAGENT_API_URL=http://127.0.0.1:5000 in web/.env.local if needed
-npm run dev
-# open http://localhost:3000
-```
-
-### Run the CLI
-
-```bash
+# CLI
 uv run myagent                        # new session
-uv run myagent --session <id>         # resume session
+uv run myagent --session <id>         # resume
 uv run myagent --list-sessions        # list saved sessions
 uv run myagent --audit-session <id>   # inspect tool call log
 uv run myagent-clean-db               # clear all session data
-```
-
-### Live session test (optional)
-
-```bash
-MYAGENT_RUN_LIVE_SESSION_TEST=1 uv run python -m unittest tests.test_live_session_history -v
 ```
 
 ---
@@ -362,124 +206,126 @@ MYAGENT_RUN_LIVE_SESSION_TEST=1 uv run python -m unittest tests.test_live_sessio
 
 | Variable | Description |
 |---|---|
-| `MYAGENT_SETTINGS_ENCRYPTION_KEY` | Fernet key for encrypting stored provider API keys. Generate with `uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`. **Back this up — lost key = unrecoverable API keys.** |
+| `MYAGENT_SETTINGS_ENCRYPTION_KEY` | Fernet key for encrypting stored provider API keys. **Back this up — a lost key means unrecoverable API keys.** |
 
 ### API Server
 
 | Variable | Default | Description |
 |---|---|---|
-| `MYAGENT_API_HOST` | `127.0.0.1` | Bind address for the FastAPI server |
-| `MYAGENT_API_PORT` | `5000` | Port for the FastAPI server |
-| `MYAGENT_DATA_DIR` | `~/.myagent` | Directory for SQLite databases and persona data |
-| `MYAGENT_API_WORKSPACE_ROOT` | `~/.myagent/workspaces` | Root for per-session file workspaces |
-| `MYAGENT_SIGNUP_ENABLED` | `false` | Set `true` to allow new account registration |
-| `MYAGENT_API_TOKENS` | — | JSON map of static bearer tokens to owner IDs, e.g. `{"token123":"alice"}` |
-| `MYAGENT_SKILLS_DIR` | `./skills` | Path to the skills directory |
-| `MYAGENT_ALLOW_PRIVATE_MODEL_ENDPOINTS` | `false` | Allow users to connect to private/local model endpoints |
+| `MYAGENT_API_HOST` | `127.0.0.1` | Bind address |
+| `MYAGENT_API_PORT` | `5000` | Port |
+| `MYAGENT_DATA_DIR` | `~/.myagent` | SQLite and persona storage root |
+| `MYAGENT_SIGNUP_ENABLED` | `false` | Allow new account registration |
+| `MYAGENT_API_TOKENS` | — | JSON map of static tokens → owner IDs |
+| `MYAGENT_SKILLS_DIR` | `./skills` | Skills directory |
+| `MYAGENT_ALLOW_PRIVATE_MODEL_ENDPOINTS` | `false` | Allow connections to private/LAN model servers |
 
-### Model Provider (CLI / local defaults)
-
-| Variable | Default | Description |
-|---|---|---|
-| `GROQ_API_KEY` | — | Groq API key (CLI default provider) |
-| `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | Base URL for the CLI's default provider |
-| `GROQ_MODEL` | `auto` | Model ID; `auto` selects the first model from `/models` |
-| `GROQ_MODEL_ALIASES` | — | JSON map of model ID → display label |
-| `MYAGENT_FALLBACK_BASE_URL` | — | Fallback provider base URL |
-| `MYAGENT_FALLBACK_API_KEY` | — | Fallback provider API key |
-| `MYAGENT_FALLBACK_MODEL` | — | Fallback model ID |
-
-### Session & Workspace (CLI)
+### Model Provider
 
 | Variable | Default | Description |
 |---|---|---|
-| `MYAGENT_OWNER_ID` | `local-user` | Owner ID for local CLI sessions |
-| `MYAGENT_WORKSPACE` | `.` | Allowed directory for file tool access |
+| `GROQ_API_KEY` | — | Groq API key (CLI default) |
+| `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | Base URL |
+| `GROQ_MODEL` | `auto` | Model ID; `auto` picks the first from `/models` |
+| `MYAGENT_FALLBACK_BASE_URL/API_KEY/MODEL` | — | Optional fallback provider |
 
-### Web Search (SearXNG)
-
-| Variable | Default | Description |
-|---|---|---|
-| `SEARXNG_URL` | `http://127.0.0.1:8080` | SearXNG instance URL |
-| `SEARXNG_PORT` | `8080` | Compose port mapping for SearXNG |
-| `SEARXNG_SECRET` | `myagent-local-development-only` | SearXNG secret key (**change in production**) |
-| `SEARXNG_LITE_TOOLS` | `false` | Enable lite tool mode |
-| `SEARXNG_TIMEOUT_MS` | `10000` | Search request timeout (ms) |
-| `FETCH_TIMEOUT_MS` | `10000` | URL fetch timeout (ms) |
-| `URL_READ_MAX_CHARS` | `12000` | Maximum characters returned by `web_url_read` |
-
-### RAG / Vector Service
+### Web Search
 
 | Variable | Default | Description |
 |---|---|---|
-| `VECTOR_SERVICE_URL` | `http://localhost:8000` | URL of the vector embedding/retrieval service |
-| `QDRANT_URL` | `http://qdrant:6333` | Qdrant URL (used by vector-service) |
-| `HF_HOME` | `/models` | HuggingFace model cache directory (in container) |
+| `SEARXNG_URL` | `http://127.0.0.1:8080` | SearXNG URL |
+| `SEARXNG_SECRET` | *(insecure default)* | Change before exposing publicly |
+| `SEARXNG_TIMEOUT_MS` | `10000` | Search timeout |
+| `URL_READ_MAX_CHARS` | `12000` | Max characters from `web_url_read` |
+
+### RAG / Vector
+
+| Variable | Default | Description |
+|---|---|---|
+| `VECTOR_SERVICE_URL` | `http://localhost:8000` | Vector service URL |
+| `QDRANT_URL` | `http://qdrant:6333` | Qdrant URL (inside compose network) |
 
 ### Web UI
 
 | Variable | Default | Description |
 |---|---|---|
-| `MYAGENT_API_URL` | `http://127.0.0.1:5000` | API URL as seen by the Next.js backend |
+| `MYAGENT_API_URL` | `http://127.0.0.1:5000` | API URL as seen by Next.js BFF |
 | `COOKIE_SECURE` | `false` | Set `true` in production behind HTTPS |
+
+---
+
+## API Endpoints
+
+All routes except `/health`, `/auth/signup`, and `/auth/signin` require `Authorization: Bearer <token>`.
+
+### Auth
+| Method | Path | |
+|---|---|---|
+| `POST` | `/auth/signup` | Register (requires `MYAGENT_SIGNUP_ENABLED=true`) |
+| `POST` | `/auth/signin` | Sign in, returns token |
+| `POST` | `/auth/signout` | Revoke token |
+
+### Sessions
+| Method | Path | |
+|---|---|---|
+| `POST` | `/sessions` | Create session |
+| `GET` | `/sessions` | List sessions |
+| `DELETE` | `/sessions` | Delete all |
+| `GET/PATCH/DELETE` | `/sessions/{id}` | Get, rename, or delete a session |
+| `POST` | `/sessions/{id}/messages` | Send message (SSE streaming supported) |
+| `GET` | `/sessions/{id}/messages` | Conversation history + tool events |
+
+### Settings
+| Method | Path | |
+|---|---|---|
+| `GET/PUT` | `/settings/model` | Active model selection |
+| `GET/POST/PUT/DELETE` | `/settings/providers/...` | Provider CRUD |
+| `GET/PUT` | `/settings/agent-instruction` | Custom system prompt |
+| `GET/PUT` | `/settings/agent-library` | Skills and personas library |
+| `GET/PUT` | `/settings/mcp-servers` | MCP server configuration |
+
+### Other
+| Method | Path | |
+|---|---|---|
+| `POST` | `/vector/documents/upload` | Upload document for RAG (max 20 MB) |
+| `GET` | `/usage/analytics` | Daily usage summary |
+| `GET` | `/health` | Health check |
 
 ---
 
 ## Development History
 
-### Milestones (from git log)
+The project grew incrementally — each phase added a meaningful capability rather than refactoring for its own sake.
 
-| Phase | Key Commits | Description |
-|---|---|---|
-| **Prototype** | `7973545`, `b5012b3` | Initial boilerplate: LLM adapter, agent loop, tool calling |
-| **Skill System** | `b1a7575`, `a614646` | Skill loading tools; Vercel AI SDK integration |
-| **uv / src layout** | `5ed07f7` | Adopted uv package manager and `src/` layout |
-| **Session Management** | `302b08b` | Durable sessions with SQLite; bearer auth; owner scoping |
-| **Web UI** | `ea53594`, `cbc9ba7`, `5c09009` | Next.js chat interface; personal model settings; plugin integrations |
-| **Accounts & Analytics** | `550c6d9` | Durable accounts; usage analytics dashboard |
-| **Vector Service & Docker** | `cc12644`, `83c1a09`, `f1b53b2` | Standalone vector-service; full Docker Compose stack; SearXNG |
-| **RAG + Persuasion Skills** | `5d14ba1`, `748c9ea`, `997e833` | Document upload pipeline; `retrieve_documents` tool; persuasion skills; architecture docs |
-| **Rolling Summary** | `bce4f1e`, `33306f1` | Context-too-large triggers multi-round history compression with 61 s ITPM wait |
-| **Rate Limit Fixes** | `3cc1d8e`, `63fe3bc`, `8fde291` | Fixed ExceptionGroup unwrapping; moved retry to frontend; fixed 429/413 misclassification |
-| **human-chat skill** | `f5b7bc9`, `7d8a5d5` | Casual conversational reply style; rules moved to system prompt |
-| **Bug fixes (recent)** | `dbf1c32`, `d7f1a4a`, `a36768f`, `0f1e78a` | Rate limit retry delay 2 s → 60 s; daily quota not retried; tool validation hallucination retry; library item content limit 20 k → 100 k |
+| Phase | What was built |
+|---|---|
+| **Prototype** | LLM adapter, basic tool calling, CLI REPL |
+| **Skill system** | `list_skills` / `load_skill` tools; Vercel AI SDK integration |
+| **Sessions** | Durable SQLite sessions, bearer auth, owner scoping |
+| **Web UI** | Next.js chat, model settings UI, plugin integrations |
+| **Accounts & analytics** | Multi-user auth, usage tracking dashboard |
+| **Docker stack** | Compose with vector-service, Qdrant, SearXNG |
+| **RAG + persuasion skills** | Document upload, `retrieve_documents`, persuasion skill set |
+| **Resilience** | Rolling summary, 429/413 handling, ExceptionGroup unwrap, daily quota detection, tool validation retry |
 
-### Notable Bug Fixes
+### Notable bug fixes
 
-| Fix | Commit | Details |
-|---|---|---|
-| ExceptionGroup unwrap | `3cc1d8e` | AI SDK wraps errors in `ExceptionGroup` / `TaskGroup`; unwrapping required before classifying 429 vs 413, otherwise errors looped infinitely |
-| 429/413 misclassification | `8fde291` | Groq ITPM errors contain "token" + "limit" but are HTTP 429 not 413; ordering checks fixed |
-| Daily limit vs rate limit | `d7f1a4a` | Daily token quota (TPD) errors were retried as transient rate limits; now surfaces a user-readable message immediately |
-| Rate limit retry delay | `dbf1c32` | Retry delay was 2 s (ineffective); corrected to 60 s to let the provider window reset |
-| Rolling summary ITPM | `33306f1` | The summary call itself consumes tokens; a 61 s pause before the retry ensures a fresh ITPM window |
-| Tool validation loop | `a36768f` | Model hallucinated invalid tool names from `<type>` syntax in skill Markdown; up to 2 auto-retries added |
-| Skills path (pip install) | `847f2e4` | Skills directory resolved incorrectly when the package was installed via pip rather than from source |
-| async `retrieve_documents` | `bb41b86` | Fixed broken async call path for vector retrieval |
-| `@base-ui/react` Dialog | `847f2e4` | Replaced broken Dialog component with `createPortal`; fixed `crypto.randomUUID` in HTTP context |
-| Library content limit | `0f1e78a` | `LibraryItem` content truncated at 20 k characters, breaking large built-in skills; raised to 100 k |
+| Bug | Fix |
+|---|---|
+| AI SDK wraps errors in `ExceptionGroup` — 429/413 misclassified, infinite retry loop | Unwrap `ExceptionGroup` recursively before classifying errors |
+| Groq ITPM errors contain "token + limit" — classified as 413 (context too large) | Rate-limit check evaluated first, exclusively |
+| Rate limit retry fired after 2s — spammed provider | Delay corrected to 60s |
+| Daily token quota (TPD) retried like a transient 429 | Detect TPD keywords separately; surface clear error, skip retry |
+| Rolling summary consumed tokens in the same ITPM window, causing immediate re-429 | Added 61s wait after compression before retrying |
+| Model hallucinates invalid tool names when skill content has `<type>` syntax | Auto-retry up to 2 times on tool validation failure |
+| `LibraryItem` content capped at 20k — broke large built-in skills | Raised limit to 100k (matching agent instruction field) |
 
 ---
 
-## Production Deployment Notes
+## Production Notes
 
-- **TLS** — Put the API behind a TLS-terminating reverse proxy. Set `COOKIE_SECURE=true` in the web service.
-- **SQLite** — The SQLite stores are single-host only. Not suitable for shared network filesystems or multi-host replicas. Back up with a SQLite-consistent method (e.g. `sqlite3 db.sqlite3 ".backup backup.sqlite3"`).
-- **Encryption key** — Back up `MYAGENT_SETTINGS_ENCRYPTION_KEY` separately. If lost, all saved provider API keys are unrecoverable.
-- **Signup** — Keep `MYAGENT_SIGNUP_ENABLED=false` in production unless an external email verification flow is in place. Signup reveals whether an email is already registered.
-- **SearXNG secret** — Change `SEARXNG_SECRET` from the default before exposing the instance.
-- **Private endpoints** — `MYAGENT_ALLOW_PRIVATE_MODEL_ENDPOINTS=true` lets authenticated users route the API server to private network addresses. Enable only in trusted deployments.
-
----
-
-## Design Principles
-
-**LLM-driven decision making** — The LLM determines which tools and skills are relevant rather than relying on hardcoded rules.
-
-**Modularity** — Tools, skills, model adapters, the session manager, and the API layer have clear boundaries and can be extended independently.
-
-**Progressive Disclosure** — Skill instructions are loaded only when relevant; the agent discovers skills lazily via `list_skills` / `load_skill`.
-
-**Transparency and Accuracy** — Persona information and product comparisons are grounded in explicitly shared evidence. The agent communicates uncertainty and respects user autonomy.
-
-**Observability** — Structured logs and a per-turn audit trail cover agent execution, tool calls, skill selection, model fallback, and session lifecycle events.
+- Put the API behind a TLS reverse proxy; set `COOKIE_SECURE=true`
+- SQLite is single-host only — not suitable for multi-host replicas
+- Back up `MYAGENT_SETTINGS_ENCRYPTION_KEY` separately — losing it means stored API keys are unrecoverable
+- Keep `MYAGENT_SIGNUP_ENABLED=false` unless you have an external verification flow in place
+- Change `SEARXNG_SECRET` from the default before exposing the instance
