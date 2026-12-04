@@ -31,6 +31,7 @@ from myagent.tools.injection_guard import (
     injection_warning_prefix,
     scan_user_message,
 )
+from myagent.tools.topic_guard import TopicGuard, TopicGuardConfig
 from myagent.tools.thai_normalizer import is_enabled as _thai_strip_enabled
 from myagent.tools.thai_normalizer import normalize as _thai_normalize
 from myagent.tools.mcp import (
@@ -146,6 +147,7 @@ class SessionManager:
         mcp_servers: list[MCPServerConfig] | None = None,
         agent_factory: Callable[[ToolContext], Any] | None = None,
         session_scoped_context: bool = False,
+        topic_guard: TopicGuardConfig | None = None,
     ) -> None:
         self.store = store
         self.owner_id = owner_id
@@ -160,6 +162,7 @@ class SessionManager:
         self._mcp_servers = mcp_servers
         self._agent_factory = agent_factory or self._build_agent
         self._session_scoped_context = session_scoped_context
+        self._topic_guard = TopicGuard(topic_guard) if topic_guard is not None else None
 
     @staticmethod
     def _build_agent(context: ToolContext) -> ai.Agent:
@@ -286,6 +289,18 @@ class SessionManager:
                 "model_id": model.id,
             },
         )
+
+        # Pre-LLM topic guard — reject off-topic messages without an API call.
+        if self._topic_guard is not None and not regenerate_previous:
+            guard_result = self._topic_guard.check(user_text)
+            if not guard_result.passed and guard_result.reply:
+                self.store.complete_turn(
+                    self.owner_id, session_id, turn_id,
+                    assistant_text=guard_result.reply,
+                    messages=[],
+                )
+                return guard_result.reply
+
         session_messages = list(state.messages)
         if regenerate_previous:
             if not session_messages or session_messages[-1].role != "assistant" or not any(message.role == "user" for message in session_messages[:-1]):
