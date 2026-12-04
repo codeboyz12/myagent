@@ -2353,7 +2353,10 @@ def create_app(
                         if parameter == "reasoning_effort":
                             reasoning_effort = selected_value
                         else:
-                            provider_params[parameter] = selected_value
+                            try:
+                                provider_params[parameter] = int(selected_value)
+                            except (ValueError, TypeError):
+                                provider_params[parameter] = selected_value
                     if not has_reasoning_control:
                         reasoning_effort = body.reasoning_effort
                         if reasoning_effort is None:

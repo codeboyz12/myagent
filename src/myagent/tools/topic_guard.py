@@ -1,12 +1,15 @@
 """Pre-LLM topic guard: two-layer filter to reject off-topic messages before API call.
 
 Layer 1 — regex hard-block (~0 ms)
-  High-confidence off-topic patterns in Thai and English. Only rejects when the
-  entire message is clearly irrelevant; ambiguous messages pass through.
+  High-confidence off-topic patterns. Limited to domains where BM25 can't
+  distinguish from on-topic vocabulary (finance/crypto vs shoe brand names)
+  and prompt-injection patterns that must always be blocked.
 
-Layer 2 — BM25 relevance score (1–3 ms)
-  Scores the message against a small corpus of on-topic examples. Rejects when
-  the best-matching score falls below a configurable threshold.
+Layer 2 — BM25 relevance score (~5 ms)
+  Tokenises with PyThaiNLP newmm (word-level) + ASCII words, then scores
+  against on-topic examples. Rejects when score < bm25_threshold (default 4.0).
+  Word-level Thai tokenization prevents false overlap between unrelated words
+  that share character bigrams (e.g. "วัสดุ" vs "สวัสดี").
 
 Both layers are configurable per domain via TopicGuardConfig. The guard is
 disabled by default and must be explicitly passed to SessionManager.
@@ -18,6 +21,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from pythainlp.tokenize import word_tokenize
 from rank_bm25 import BM25Okapi
 
 logger = logging.getLogger(__name__)
@@ -68,6 +72,9 @@ _SHOE_OFF_TOPIC_PATTERNS: list[str] = [
     # Cooking / food (unrelated)
     r"\b(recipe|ingredient|cooking|bake|fry|boil|cuisine|restaurant)\b",
     r"(สูตรอาหาร|ส่วนผสม|ทำอาหาร|ร้านอาหาร)",
+    # Finance / crypto — never shoe-related, BM25 can't distinguish from brand queries
+    r"\b(bitcoin|ethereum|crypto|forex|stock|gold|silver|commodity|inflation|dividend)\b",
+    r"(ทองคำ|ราคาทอง|หุ้น|บิตคอยน์|คริปโต|อัตราแลกเปลี่ยน|ตลาดหลักทรัพย์|ราคาน้ำมัน|เงินเฟ้อ)",
 ]
 
 _SHOE_ON_TOPIC_CORPUS: list[str] = [
@@ -117,13 +124,44 @@ _SHOE_ON_TOPIC_CORPUS: list[str] = [
     "อยากรู้ว่ารองเท้ายี่ห้อนี้ทนไหม",
     "เปรียบเทียบ Nike กับ Adidas ให้หน่อย",
     "รองเท้าออกกำลังกายราคาไม่แพง",
+    # Brand-name queries without explicit "รองเท้า"
+    "Nike Air Max ราคาเท่าไหร่",
+    "Adidas Ultraboost ดีไหม",
+    "New Balance 574 มีขนาดไหนบ้าง",
+    "Asics Gel ใส่วิ่งดีไหม",
+    "Converse All Star สีขาวราคาเท่าไหร่",
+    "Vans Old Skool มีไซส์ 44 ไหม",
+    "Hoka One One เหมาะกับคนน้ำหนักเยอะไหม",
+    "Brooks Ghost ดีกว่า Saucony ไหม",
+    "On Cloud เหมาะกับการวิ่งไหม",
+    "Puma Suede คลาสสิกราคาเท่าไหร่",
+    # Short / conversational shoe queries
+    "แนะนำรองเท้าหน่อย",
+    "ช่วยแนะนำรองเท้าหน่อย",
+    "อยากได้รองเท้าสักคู่",
+    "แนะนำรองเท้าให้หน่อย",
+    "มีรองเท้าอะไรแนะนำไหม",
+    "Recommend me some shoes",
+    "What shoes do you have?",
+    "Show me some shoes",
+    # Budget / general-use follow-up replies (answers to AI clarifying questions)
+    "ใส่ทั่วไป งบไม่มาก",
+    "ใส่เที่ยว งบประมาณ 1000",
+    "ใส่ทำงาน งบ 2000",
+    "งบไม่เกิน 1500",
+    "งบประมาณไม่มาก แนะนำได้เลย",
+    "ใส่ทั่วไปครับ ไม่ได้วิ่ง",
+    "ใส่เดินเล่น ราคาไม่แพง",
+    "general use, budget friendly",
+    "casual wear, low budget",
+    "everyday use, affordable",
 ]
 
 SHOE_SALES_GUARD = TopicGuardConfig(
     domain="รองเท้า",
     off_topic_patterns=_SHOE_OFF_TOPIC_PATTERNS,
     on_topic_corpus=_SHOE_ON_TOPIC_CORPUS,
-    bm25_threshold=0.3,
+    bm25_threshold=3.5,
     off_topic_reply=(
         "ขออภัยครับ ผมช่วยได้เฉพาะเรื่องรองเท้าและการเลือกซื้อรองเท้าเท่านั้น "
         "มีอะไรให้ช่วยเรื่องรองเท้าไหมครับ?"
@@ -153,8 +191,8 @@ class TopicGuard:
         tokenised = [_tokenize(doc) for doc in config.on_topic_corpus]
         self._bm25 = BM25Okapi(tokenised)
 
-    def check(self, text: str) -> GuardResult:
-        # Layer 1 — regex
+    def check(self, text: str, *, last_turn_passed: bool = False) -> GuardResult:
+        # Layer 1 — regex (always runs)
         result = self._layer1(text)
         if not result.passed:
             logger.info(
@@ -162,6 +200,20 @@ class TopicGuard:
                 self._config.domain, result.layer,
             )
             return result
+
+        # Greetings / small-talk openers — always pass so the AI can guide toward the domain.
+        if _is_greeting(text):
+            logger.info("topic_guard greeting pass: domain=%s", self._config.domain)
+            return GuardResult(passed=True)
+
+        # Topic momentum: short follow-up replies in an ongoing on-topic conversation
+        # skip Layer 2. Layer 1 still runs above to catch injection attempts.
+        if last_turn_passed and len(_tokenize(text)) < 5:
+            logger.info(
+                "topic_guard momentum pass: domain=%s short_followup",
+                self._config.domain,
+            )
+            return GuardResult(passed=True)
 
         # Layer 2 — BM25
         result = self._layer2(text)
@@ -188,7 +240,11 @@ class TopicGuard:
     def _layer2(self, text: str) -> GuardResult:
         tokens = _tokenize(text)
         if not tokens:
-            return GuardResult(passed=True)
+            return GuardResult(
+                passed=False,
+                layer="layer2",
+                reply=self._config.off_topic_reply,
+            )
         scores = self._bm25.get_scores(tokens)
         best = float(scores.max()) if len(scores) > 0 else 0.0
         if best >= self._config.bm25_threshold:
@@ -206,6 +262,20 @@ class TopicGuard:
 # Helpers
 # ---------------------------------------------------------------------------
 
+# Greeting / small-talk patterns — pass through so the AI can open the conversation.
+_GREETING = re.compile(
+    r"^\s*("
+    r"สวัสดี|หวัดดี|ดีครับ|ดีค่ะ|ดีคะ|อรุณสวัสดิ์|สายัณห์สวัสดิ์|ราตรีสวัสดิ์"
+    r"|hi\b|hello\b|hey\b|howdy\b|good\s*(morning|afternoon|evening|day)"
+    r")(ครับ|ค่ะ|คะ|นะ|จ้า|จ๊ะ|นะครับ|นะคะ|\W)*\s*$",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _is_greeting(text: str) -> bool:
+    return bool(_GREETING.match(text))
+
+
 # Shoe-context terms — if present, Layer 1 passes even on off-topic pattern match.
 # Handles cross-topic questions like "รองเท้าวิ่งเหมาะกับสภาพอากาศแบบไหน"
 _SHOE_CONTEXT = re.compile(
@@ -218,19 +288,30 @@ def _has_shoe_context(text: str) -> bool:
     return bool(_SHOE_CONTEXT.search(text))
 
 
-def _tokenize(text: str) -> list[str]:
-    """Simple whitespace + punctuation tokenizer for BM25.
+# Common Thai particles/function words that carry no domain signal.
+# Filtering these prevents generic question words (ไหม, ครับ) from
+# inflating BM25 scores for off-topic messages.
+_THAI_STOPWORDS = frozenset([
+    # Question / sentence-final particles
+    "ไหม", "ครับ", "ค่ะ", "คะ", "นะ", "หน่อย", "เลย", "ด้วย",
+    # Conjunctions / prepositions
+    "แล้ว", "ก็", "แต่", "และ", "หรือ", "ที่", "ใน", "ของ", "กัน", "จาก",
+    # Generic verbs / pronouns that add no domain signal
+    "ช่วย", "ทำ", "คุณ", "เป็น", "ใคร", "อะไร", "บ้าง", "ได้", "มา", "ไป",
+])
 
-    Thai: BM25 on character n-grams (bigrams) since Thai has no spaces.
-    English: lowercase word tokens.
+
+def _tokenize(text: str) -> list[str]:
+    """Word-level tokenizer for BM25.
+
+    Thai: PyThaiNLP newmm segmenter + stopword filter for question particles.
+    English/numbers: lowercase ASCII tokens extracted separately.
     """
     tokens: list[str] = []
-    # ASCII words
     tokens.extend(re.findall(r"[a-zA-Z0-9]+", text.lower()))
-    # Thai character bigrams (crude but fast — no dependency on PyThaiNLP)
-    thai_chars = re.findall(r"[\u0e00-\u0e7f]", text)
+    thai_words = word_tokenize(text, engine="newmm", keep_whitespace=False)
     tokens.extend(
-        "".join(thai_chars[i: i + 2])
-        for i in range(len(thai_chars) - 1)
+        w.lower() for w in thai_words
+        if re.search(r"[\u0e00-\u0e7f]", w) and w not in _THAI_STOPWORDS
     )
     return tokens
