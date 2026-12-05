@@ -1,13 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { UserSettingsPage } from "@/components/workspace/user-settings-page";
 import { useModelSettings } from "@/hooks/use-model-settings";
 
-export default function SettingsRoute() {
+function SettingsContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const modelSettings = useModelSettings();
+  const editProvider = searchParams.get("editProvider") ?? undefined;
 
   async function signOut() {
     await fetch("/api/auth/signout", { method: "POST" });
@@ -23,6 +26,15 @@ export default function SettingsRoute() {
       settingsError={modelSettings.error}
       onSaved={modelSettings.refresh}
       onSignOut={() => void signOut()}
+      initialEditProviderId={editProvider}
     />
+  );
+}
+
+export default function SettingsRoute() {
+  return (
+    <Suspense>
+      <SettingsContent />
+    </Suspense>
   );
 }

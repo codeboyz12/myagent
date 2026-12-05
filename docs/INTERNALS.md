@@ -669,6 +669,77 @@ API keys stored separately as secrets: `api_key:{provider_id}`.
 
 `discover_model_catalog(base_url, api_key)` caches results for **180 seconds** per `(base_url, sha256(api_key))` key pair. The cache is in-process (not persisted across restarts).
 
+### 9.5 Model Controls
+
+Model controls are per-model UI knobs that inject extra parameters into every LLM request via `extra_body`. Common use: `max_tokens`, `temperature`, `top_p`.
+
+**Data flow:**
+
+```
+user_settings (model-providers namespace)
+  └─ provider.model_controls[model_id]      ← control definitions (id, name, parameter, options)
+  └─ provider.model_control_selections[model_id]  ← saved value per control id
+
+POST /api/chat
+  → api.py iterates model_controls for active model
+  → looks up saved selection (falls back to default_value, then first option)
+  → provider_params[parameter] = int(value) if numeric else value
+  → passed as extra_body to the LLM call
+```
+
+**Control types:**
+
+| `type` | UI (composer footer) | UI (settings modal) | Validation |
+|---|---|---|---|
+| `"select"` (default) | Dropdown picker | Dropdown picker from `options` | Value must be in `options`; HTTP 422 otherwise |
+| `"number"` | Read-only display button — click navigates to Settings to edit | Free number input field | No `options` needed; `allowed_values` check skipped; value coerced to `int` before provider call |
+
+**Number control footer UX:**
+- Renders as a styled button showing the current value (e.g. `900`)
+- On click → `router.push('/settings?editProvider=<activeProviderId>')`
+- Settings page reads `editProvider` search param and passes `initialEditProviderId` to `UserSettingsPage`
+- `UserSettingsPage` auto-opens the provider editing dialog via `useEffect` once providers are loaded
+
+**Constraints:**
+- All values stored as **strings** in the DB (schema: `Record<string, string>`)
+- Numeric parameters (`max_tokens`, `temperature`) are coerced to their correct type in `api.py` before being sent to the provider
+- For `type: "select"`, allowed values are validated against `options` at request time — unknown values return HTTP 422
+- For `type: "number"`, options list is optional (can be empty); backend skips allowed_values check
+
+**Adding a control via DB (e.g. cap max_tokens for a model with low OTPM limit):**
+
+```python
+import sqlite3, json, uuid
+
+conn = sqlite3.connect("/root/.myagent/auth.sqlite3")
+cur = conn.cursor()
+cur.execute("SELECT owner_id, value_json FROM user_settings WHERE namespace='model-providers'")
+
+for owner_id, value_json in cur.fetchall():
+    data = json.loads(value_json)
+    for provider in data["providers"]:
+        if provider.get("model_id") != "target-model-id":
+            continue
+        control_id = str(uuid.uuid4())
+        provider["model_controls"].setdefault("target-model-id", []).append({
+            "id": control_id,
+            "name": "Max Tokens",
+            "parameter": "max_tokens",
+            "options": [{"label": "500", "value": "500"}, {"label": "900", "value": "900"}],
+            "default_value": "900",
+        })
+        provider["model_control_selections"].setdefault("target-model-id", {})[control_id] = "900"
+    cur.execute(
+        "UPDATE user_settings SET value_json=?, updated_at=datetime('now') WHERE owner_id=? AND namespace='model-providers'",
+        (json.dumps(data), owner_id),
+    )
+
+conn.commit()
+conn.close()
+```
+
+No app restart required — the value is read on every request.
+
 ---
 
 ## 10. Vector / RAG Pipeline
@@ -1441,6 +1512,25 @@ try:
 except (ValueError, TypeError):
     provider_params[parameter] = selected_value
 ```
+
+### 18.7 Number control in composer footer — cannot type / shows dropdown
+
+**Symptom:** Max Tokens control appeared as an empty dropdown instead of a text input; clicking it stole focus to the main message textarea.
+
+**Root causes (3):**
+1. `modelSettingsSchema` in `chat-shape.ts` was missing the `type` field — Zod stripped it on parse → `control.type` always `undefined` → rendered as Select
+2. `InputGroupAddon` has an `onClick` that redirects focus to the first `input/textarea` in the InputGroup (the main message textarea) — fired even when clicking a child input
+3. Inline text input inside a flex-wrap footer caused layout overflow below viewport
+
+**Fix:** Changed `type: "number"` controls to render as a **read-only display button** in the footer. Clicking navigates to `/settings?editProvider=<id>` where the provider dialog auto-opens for editing.
+
+**Files changed:**
+- `web/src/lib/chat-shape.ts` — added `type` field to `modelSettingsSchema.model_controls`
+- `web/src/components/chat/model-settings-controls.tsx` — number control renders as button
+- `web/src/components/chat/chat-panel.tsx` — passes `onNumberControlClick` callback
+- `web/src/app/settings/page.tsx` — reads `editProvider` search param (wrapped in `<Suspense>`)
+- `web/src/components/workspace/user-settings-page.tsx` — `initialEditProviderId` prop auto-opens provider dialog
+- `web/src/components/ui/input-group.tsx` — `InputGroupAddon` skips focus-steal when clicking `<input>` elements
 
 ---
 

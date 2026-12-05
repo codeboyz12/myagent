@@ -118,6 +118,7 @@ type UserSettingsPageProps = {
   settingsError: string;
   onSaved: () => Promise<void>;
   onSignOut: () => void;
+  initialEditProviderId?: string;
 };
 
 type ChatGPTPlanStatus = {
@@ -165,6 +166,7 @@ export function UserSettingsPage({
   settingsError,
   onSaved,
   onSignOut,
+  initialEditProviderId,
 }: UserSettingsPageProps) {
   const router = useRouter();
   const [section, setSection] = useState<SettingsSection>("connections");
@@ -230,6 +232,13 @@ export function UserSettingsPage({
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (!initialEditProviderId || !settingsLoaded || formOpen) return;
+    const provider = providers.find((p) => p.id === initialEditProviderId);
+    if (provider) editProvider(provider);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialEditProviderId, settingsLoaded, providers]);
 
   useEffect(() => {
     if (confirmDeleteSessions) {

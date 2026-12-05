@@ -365,6 +365,7 @@ function SessionChat({ sessionId }: { sessionId: string }) {
                 controls={settings.modelControls}
                 selections={settings.controlSelections}
                 onControlChange={settings.selectModelControl}
+                onNumberControlClick={() => router.push(`/settings?editProvider=${settings.activeProviderId ?? ""}`)}
                 disabled={!settings.loaded || !settings.configured || settings.selectionSaving || busy}
               />
             }

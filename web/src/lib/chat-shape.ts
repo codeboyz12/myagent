@@ -31,6 +31,7 @@ export const modelSettingsSchema = z.object({
     id: z.string(),
     name: z.string(),
     parameter: z.string(),
+    type: z.enum(["select", "number"]).optional(),
     options: z.array(z.object({ label: z.string(), value: z.string() })),
     default_value: z.string().nullable(),
   })).default([]),
@@ -41,6 +42,7 @@ const modelControlDefinitionSchema = z.object({
   id: z.string(),
   name: z.string(),
   parameter: z.string(),
+  type: z.enum(["select", "number"]).optional(),
   options: z.array(z.object({ label: z.string(), value: z.string() })),
   default_value: z.string().nullable(),
 });

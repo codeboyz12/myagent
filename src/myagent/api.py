@@ -2343,7 +2343,7 @@ def create_app(
                         allowed_values = {
                             option["value"] for option in control.get("options", [])
                         }
-                        if selected_value is not None and selected_value not in allowed_values:
+                        if allowed_values and selected_value is not None and selected_value not in allowed_values:
                             raise HTTPException(
                                 status_code=422,
                                 detail=f"The selected value for {control.get('name', control_id)} is not available.",
