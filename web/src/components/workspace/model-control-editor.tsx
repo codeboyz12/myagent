@@ -44,6 +44,16 @@ export function areModelControlsValid(controls: ModelControl[]): boolean {
     controls.length <= 12 &&
     new Set(ids).size === ids.length &&
     controls.every((control) => {
+      const isNumber = control.type === "number";
+      if (isNumber) {
+        return (
+          /^[a-zA-Z0-9_-]{1,64}$/.test(control.id) &&
+          control.name.trim().length > 0 &&
+          control.name.length <= 80 &&
+          /^[a-zA-Z0-9_.-]{1,128}$/.test(control.parameter) &&
+          (control.default_value === null || /^\d+$/.test(control.default_value))
+        );
+      }
       const values = control.options.map((option) => option.value);
       return (
         /^[a-zA-Z0-9_-]{1,64}$/.test(control.id) &&
@@ -136,49 +146,87 @@ export function ModelControlEditor({
                 }
               />
             </Field>
-            <Field>
-              <FieldLabel htmlFor={`${control.id}-options`}>Options (comma-separated)</FieldLabel>
-              <Input
-                id={`${control.id}-options`}
-                value={control.options.map((option) => option.value).join(", ")}
-                placeholder="low, medium, high"
-                onChange={(event) =>
-                  updateControl(index, (item) => {
-                    const options = parseOptions(event.target.value);
-                    return {
+          </div>
+          <label className="flex items-center gap-2 text-[12px] text-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={control.type === "number"}
+              onChange={(event) =>
+                updateControl(index, (item) => ({
+                  ...item,
+                  type: event.target.checked ? "number" : undefined,
+                  options: event.target.checked ? [] : (item.options.length === 0 ? [{ label: "Default", value: "default" }] : item.options),
+                  default_value: event.target.checked ? (item.default_value && /^\d+$/.test(item.default_value) ? item.default_value : null) : null,
+                }))
+              }
+              className="rounded"
+            />
+            Free number input
+          </label>
+          {control.type !== "number" && (
+            <div className="grid grid-cols-[1fr_1fr] gap-2.5">
+              <Field>
+                <FieldLabel htmlFor={`${control.id}-options`}>Options (comma-separated)</FieldLabel>
+                <Input
+                  id={`${control.id}-options`}
+                  value={control.options.map((option) => option.value).join(", ")}
+                  placeholder="low, medium, high"
+                  onChange={(event) =>
+                    updateControl(index, (item) => {
+                      const options = parseOptions(event.target.value);
+                      return {
+                        ...item,
+                        options,
+                        default_value: options.some(
+                          (option) => option.value === item.default_value,
+                        )
+                          ? item.default_value
+                          : null,
+                      };
+                    })
+                  }
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${control.id}-default`}>Default</FieldLabel>
+                <select
+                  id={`${control.id}-default`}
+                  value={control.default_value ?? ""}
+                  onChange={(event) =>
+                    updateControl(index, (item) => ({
                       ...item,
-                      options,
-                      default_value: options.some(
-                        (option) => option.value === item.default_value,
-                      )
-                        ? item.default_value
-                        : null,
-                    };
-                  })
-                }
-              />
-            </Field>
+                      default_value: event.target.value || null,
+                    }))
+                  }
+                >
+                  <option value="">Provider default</option>
+                  {control.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
+          {control.type === "number" && (
             <Field>
-              <FieldLabel htmlFor={`${control.id}-default`}>Default</FieldLabel>
-              <select
-                id={`${control.id}-default`}
+              <FieldLabel htmlFor={`${control.id}-default-num`}>Default value</FieldLabel>
+              <Input
+                id={`${control.id}-default-num`}
+                type="number"
+                min={1}
                 value={control.default_value ?? ""}
+                placeholder="e.g. 900"
                 onChange={(event) =>
                   updateControl(index, (item) => ({
                     ...item,
                     default_value: event.target.value || null,
                   }))
                 }
-              >
-                <option value="">Provider default</option>
-                {control.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
-          </div>
+          )}
           <Button
             type="button"
             variant="ghost"

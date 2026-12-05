@@ -55,7 +55,8 @@ function InputGroupAddon({
       data-align={align}
       className={cn(inputGroupAddonVariants({ align }), className)}
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest("button")) {
+        const target = e.target as HTMLElement;
+        if (target.closest("button") || target.closest("input")) {
           return
         }
         e.currentTarget.parentElement?.querySelector<HTMLElement>(

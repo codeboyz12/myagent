@@ -20,6 +20,7 @@ type ModelControl = {
   id: string;
   name: string;
   parameter: string;
+  type?: "select" | "number";
   options: Array<{ label: string; value: string }>;
   default_value: string | null;
 };
@@ -31,8 +32,10 @@ type ModelSettingsControlsProps = {
   controls: ModelControl[];
   selections: Record<string, string>;
   onControlChange: (controlId: string, value: string | null) => void;
+  onNumberControlClick?: () => void;
   disabled: boolean;
 };
+
 
 export function ModelSettingsControls({
   models,
@@ -41,6 +44,7 @@ export function ModelSettingsControls({
   controls,
   selections,
   onControlChange,
+  onNumberControlClick,
   disabled,
 }: ModelSettingsControlsProps) {
   const modelItems = models.map((model) => ({
@@ -80,6 +84,21 @@ export function ModelSettingsControls({
         </Select>
       </label>
       {controls.map((control) => {
+        const isNumber = control.type === "number";
+        const currentValue = selections[control.id] ?? control.default_value ?? control.options[0]?.value ?? "";
+        if (isNumber) {
+          return (
+            <button
+              key={control.id}
+              type="button"
+              onClick={() => onNumberControlClick?.()}
+              className="flex flex-row items-center gap-1.5 whitespace-nowrap shrink-0 in-[.composer-footer]:gap-1 cursor-pointer"
+            >
+              <span className="text-muted-foreground text-[10px] font-[550] in-[.composer-footer]:text-muted-foreground in-[.composer-footer]:text-[10px] in-[.composer-footer]:font-[550]">{control.name}</span>
+              <span className="h-7.5 min-w-12 rounded-md border border-input bg-background px-2 text-[11px] text-foreground font-[inherit] flex items-center [.composer-footer_&]:h-8 [.composer-footer_&]:border-transparent [.composer-footer_&]:bg-transparent [.composer-footer_&]:text-[12px] [.composer-footer_&]:font-[550] [.composer-footer_&]:px-1.5 [.composer-footer_&]:rounded-md">{currentValue || "—"}</span>
+            </button>
+          );
+        }
         const items = control.options.map((option) => ({
           value: option.value,
           label: option.label,
@@ -90,12 +109,7 @@ export function ModelSettingsControls({
             <Select
               items={items}
               aria-label={control.name}
-              value={
-                selections[control.id] ??
-                control.default_value ??
-                control.options[0]?.value ??
-                ""
-              }
+              value={currentValue}
               onValueChange={(value) => {
                 if (typeof value === "string")
                   onControlChange(control.id, value);

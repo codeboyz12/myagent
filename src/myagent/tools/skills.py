@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+from myagent.tools.injection_guard import validate_skill_name
+
 
 def _default_skills_dir() -> Path:
     env = os.environ.get("MYAGENT_SKILLS_DIR")
@@ -79,6 +81,10 @@ def load_skill(skill_name: str, library: list[dict] | None = None) -> str:
     """
     Load a skill's SKILL.md instructions.
     """
+
+    # Level 3 — validate skill name before any filesystem access.
+    if (err := validate_skill_name(skill_name)) is not None:
+        return err
 
     if library is not None:
         item = next((item for item in library if item.get("id") == skill_name and item.get("enabled")), None)

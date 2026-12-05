@@ -27,6 +27,13 @@ from myagent.sessions.store import (
     SessionSummary,
 )
 from myagent.tools import ToolContext, get_agent_tools
+from myagent.tools.injection_guard import (
+    injection_warning_prefix,
+    scan_user_message,
+)
+from myagent.tools.topic_guard import TopicGuard, TopicGuardConfig
+from myagent.tools.thai_normalizer import is_enabled as _thai_strip_enabled
+from myagent.tools.thai_normalizer import normalize as _thai_normalize
 from myagent.tools.mcp import (
     MCP_SYSTEM_INSTRUCTIONS,
     MCPServerConfig,
@@ -115,6 +122,16 @@ def _tool_images(tool_name: str, arguments: Any, result: Any) -> list[dict[str, 
     return extract_image_results(_json_value(result))
 
 
+def _normalize_user_text(text: str) -> str:
+    """Normalize Thai text before sending to LLM if the feature flag is on."""
+    if not _thai_strip_enabled():
+        return text
+    normalized = _thai_normalize(text)
+    if normalized != text:
+        logger.debug("thai_normalizer: %r → %r", text, normalized)
+    return normalized
+
+
 class SessionManager:
     """Own session history, turn lifecycle, and session-bound tool scope."""
 
@@ -130,6 +147,7 @@ class SessionManager:
         mcp_servers: list[MCPServerConfig] | None = None,
         agent_factory: Callable[[ToolContext], Any] | None = None,
         session_scoped_context: bool = False,
+        topic_guard: TopicGuardConfig | None = None,
     ) -> None:
         self.store = store
         self.owner_id = owner_id
@@ -144,6 +162,7 @@ class SessionManager:
         self._mcp_servers = mcp_servers
         self._agent_factory = agent_factory or self._build_agent
         self._session_scoped_context = session_scoped_context
+        self._topic_guard = TopicGuard(topic_guard) if topic_guard is not None else None
 
     @staticmethod
     def _build_agent(context: ToolContext) -> ai.Agent:
@@ -224,6 +243,15 @@ class SessionManager:
         ]
         return SessionState(summary, messages)
 
+    def load_session_for_display(self, session_id: str) -> SessionState:
+        """Like load_session but includes archived messages for UI display."""
+        summary = self.store.get_session(self.owner_id, session_id)
+        messages = [
+            Message.model_validate(data)
+            for data in self.store.load_messages_for_display(self.owner_id, session_id)
+        ]
+        return SessionState(summary, messages)
+
     async def run_turn(
         self,
         session_id: str,
@@ -270,6 +298,23 @@ class SessionManager:
                 "model_id": model.id,
             },
         )
+
+        # Pre-LLM topic guard — reject off-topic messages without an API call.
+        if self._topic_guard is not None and not regenerate_previous:
+            guard_result = self._topic_guard.check(
+                user_text,
+                last_turn_passed=len(state.messages) >= 2,
+            )
+            if not guard_result.passed and guard_result.reply:
+                guard_user = ai.user_message(user_text).model_dump(mode="json", exclude_none=True)
+                guard_asst = ai.assistant_message(guard_result.reply).model_dump(mode="json", exclude_none=True)
+                self.store.complete_turn(
+                    self.owner_id, session_id, turn_id,
+                    assistant_text=guard_result.reply,
+                    messages=[*_message_dump(state.messages), guard_user, guard_asst],
+                )
+                return guard_result.reply
+
         session_messages = list(state.messages)
         if regenerate_previous:
             if not session_messages or session_messages[-1].role != "assistant" or not any(message.role == "user" for message in session_messages[:-1]):
@@ -283,6 +328,17 @@ class SessionManager:
             session_messages = [
                 message for message in state.messages if message.role != "system"
             ]
+        # Level 2 — scan for injection patterns in user input.
+        injection_patterns = [] if regenerate_previous else scan_user_message(user_text)
+        llm_user_text = _normalize_user_text(user_text)
+        if injection_patterns:
+            prefix = injection_warning_prefix(injection_patterns)
+            logger.warning("injection_guard: prepending warning prefix — %s", prefix)
+            llm_user_text = prefix + "\n\n" + llm_user_text
+
+        # Build user message with known ID so we can tag it after the loop.
+        turn_user_msg = ai.user_message(llm_user_text) if not regenerate_previous else None
+
         messages = [
             *(
                 [ai.system_message(base_system_instruction)]
@@ -291,7 +347,7 @@ class SessionManager:
             ),
             *([ai.system_message(system_instruction)] if system_instruction else []),
             *session_messages,
-            *([] if regenerate_previous else [ai.user_message(user_text)]),
+            *([turn_user_msg] if turn_user_msg is not None else []),
         ]
         session_scope = (
             hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24]
@@ -499,6 +555,7 @@ class SessionManager:
                 is_rl = isinstance(root, ai.errors.ProviderRateLimitError)
                 is_tl = isinstance(root, ai.errors.ProviderRequestTooLargeError)
                 is_dl = False
+                is_otpm = False
                 if not is_rl and not is_tl:
                     s = str(root)
                     t = s.lower()
@@ -509,6 +566,12 @@ class SessionManager:
                         or "tpd" in t or "quota" in t and "exceeded" in t
                     )
                     if not is_dl:
+                        # OTPM (output tokens per minute) must be checked before the
+                        # general rate-limit path — the error also contains "tokens per
+                        # minute" but retrying is pointless because max_tokens is
+                        # permanently over the model's OTPM cap.
+                        is_otpm = "output tokens per minute" in t or "otpm" in t
+                    if not is_dl and not is_otpm:
                         # Rate-limit check must be evaluated before context-too-large —
                         # Groq ITPM errors contain "token" + "limit" but are 429s not 413s.
                         is_rl = (
@@ -523,7 +586,7 @@ class SessionManager:
                             or "payload too large" in t or "context_length_exceeded" in t
                             or "context length" in t or "maximum context" in t
                         )
-                return is_rl, is_tl, is_dl
+                return is_rl, is_tl, is_dl, is_otpm
 
             async def run_with_retry(selected_model: ai.Model) -> tuple[list[Message], str]:
                 nonlocal messages
@@ -554,7 +617,19 @@ class SessionManager:
                             )
                             await asyncio.sleep(0.5)
                             continue
-                        is_rate_limit, is_too_large, is_daily_limit = _classify_exc(exc)
+                        is_rate_limit, is_too_large, is_daily_limit, is_otpm_limit = _classify_exc(exc)
+                        if is_otpm_limit:
+                            root_exc = _unwrap_exception(exc)
+                            logger.warning(
+                                "OTPM limit exceeded: %s: %s",
+                                type(root_exc).__name__,
+                                str(root_exc)[:300],
+                                extra={"event": "otpm_limit_error", "session_id": session_id},
+                            )
+                            raise RuntimeError(
+                                "max_tokens เกิน OTPM limit ของ model นี้ — "
+                                "ลด max_tokens ใน Settings → Model ให้ต่ำกว่า limit ที่แจ้ง"
+                            ) from exc
                         if is_daily_limit:
                             root_exc = _unwrap_exception(exc)
                             logger.warning(
@@ -649,11 +724,22 @@ class SessionManager:
                 while len(final_messages) > 1 and final_messages[-2].role == "assistant":
                     final_messages.pop(-2)
 
+            dumped = _message_dump(final_messages)
+            if injection_patterns and turn_user_msg is not None:
+                for msg_dict in dumped:
+                    if msg_dict.get("id") == turn_user_msg.id:
+                        # Store original text (not the prefixed LLM copy) and flag it.
+                        for part in msg_dict.get("parts", []):
+                            if part.get("kind") == "text":
+                                part["text"] = user_text
+                        msg_dict["injection_flags"] = injection_patterns
+                        break
+
             self.store.complete_turn(
                 self.owner_id,
                 session_id,
                 turn_id,
-                messages=_message_dump(final_messages),
+                messages=dumped,
                 assistant_text=assistant_text,
             )
             logger.info(

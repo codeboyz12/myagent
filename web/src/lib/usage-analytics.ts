@@ -4,6 +4,7 @@ export type UsageDay = {
   tokens: number | null;
   knownTokens: number;
   invocations: number;
+  unrecordedTurns: number;
   chats: number;
   messages: number;
   messagesComplete: boolean;
@@ -38,7 +39,7 @@ function mondayIndex(day: string) {
 
 function blankDay(): UsageDay {
   return {
-    date: "", tokens: 0, knownTokens: 0, invocations: 0, chats: 0,
+    date: "", tokens: 0, knownTokens: 0, invocations: 0, unrecordedTurns: 0, chats: 0,
     messages: 0, messagesComplete: true, active: false, complete: true,
   };
 }
@@ -88,6 +89,7 @@ export function aggregateUsageWeeks(weeks: UsageDay[][]): UsageDay[] {
       messages: days.reduce((sum, day) => sum + day.messages, 0),
       messagesComplete: days.every((day) => day.messagesComplete),
       invocations: days.reduce((sum, day) => sum + day.invocations, 0),
+      unrecordedTurns: days.reduce((sum, day) => sum + day.unrecordedTurns, 0),
       complete,
     };
   });

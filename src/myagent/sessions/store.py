@@ -153,6 +153,7 @@ class SQLiteSessionStore:
                     session_id TEXT NOT NULL REFERENCES sessions(id),
                     position INTEGER NOT NULL,
                     body_json TEXT NOT NULL,
+                    archived INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY(session_id, position)
                 );
 
@@ -221,6 +222,13 @@ class SQLiteSessionStore:
                     ON audit_events(session_id, id);
                 """
             )
+            # Migration: add archived column to existing databases.
+            try:
+                connection.execute(
+                    "ALTER TABLE messages ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
+                )
+            except sqlite3.OperationalError:
+                pass  # column already exists
             session_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(sessions)")
@@ -415,11 +423,29 @@ class SQLiteSessionStore:
         with self._connection() as connection:
             self._require_owned_session(connection, owner_id, session_id)
             rows = connection.execute(
-                "SELECT body_json FROM messages WHERE session_id = ? "
+                "SELECT body_json FROM messages WHERE session_id=? AND archived=0 "
                 "ORDER BY position",
                 (session_id,),
             ).fetchall()
         return [json.loads(row["body_json"]) for row in rows]
+
+    def load_messages_for_display(
+        self,
+        owner_id: str,
+        session_id: str,
+    ) -> list[dict[str, Any]]:
+        """Return all user/assistant messages including archived ones, for UI display."""
+        with self._connection() as connection:
+            self._require_owned_session(connection, owner_id, session_id)
+            rows = connection.execute(
+                "SELECT body_json FROM messages WHERE session_id=? "
+                "ORDER BY position",
+                (session_id,),
+            ).fetchall()
+        return [
+            data for row in rows
+            if (data := json.loads(row["body_json"])).get("role") in ("user", "assistant")
+        ]
 
     def begin_turn(
         self,
@@ -778,14 +804,59 @@ class SQLiteSessionStore:
         session_id: str,
         messages: Sequence[dict[str, Any]],
     ) -> None:
-        connection.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-        connection.executemany(
-            "INSERT INTO messages(session_id, position, body_json) VALUES (?, ?, ?)",
-            [
-                (session_id, position, _encode(message))
-                for position, message in enumerate(messages)
-            ],
-        )
+        # Load current active messages (archived=0) with their positions and IDs.
+        old_rows = connection.execute(
+            "SELECT position, body_json FROM messages WHERE session_id=? AND archived=0 ORDER BY position",
+            (session_id,),
+        ).fetchall()
+
+        new_ids: set[str] = {msg["id"] for msg in messages if msg.get("id")}
+        old_id_to_pos: dict[str, int] = {}
+        to_archive: list[int] = []
+        to_delete: list[int] = []
+
+        for row in old_rows:
+            body = json.loads(row["body_json"])
+            msg_id: str | None = body.get("id")
+            role: str | None = body.get("role")
+            pos: int = row["position"]
+            if msg_id:
+                old_id_to_pos[msg_id] = pos
+            if msg_id in new_ids:
+                pass  # still referenced by new messages — leave active
+            elif role in ("user", "assistant"):
+                to_archive.append(pos)  # preserve for UI display
+            else:
+                to_delete.append(pos)  # system/setup messages — discard
+
+        if to_archive:
+            connection.executemany(
+                "UPDATE messages SET archived=1 WHERE session_id=? AND position=?",
+                [(session_id, pos) for pos in to_archive],
+            )
+        if to_delete:
+            connection.executemany(
+                "DELETE FROM messages WHERE session_id=? AND position=?",
+                [(session_id, pos) for pos in to_delete],
+            )
+
+        # Insert only messages not already in DB (new messages introduced in this turn).
+        next_pos_row = connection.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 AS p FROM messages WHERE session_id=?",
+            (session_id,),
+        ).fetchone()
+        start_pos: int = next_pos_row["p"]
+
+        to_insert = [
+            (session_id, start_pos + i, _encode(msg), 0)
+            for i, msg in enumerate(messages)
+            if msg.get("id") not in old_id_to_pos
+        ]
+        if to_insert:
+            connection.executemany(
+                "INSERT INTO messages(session_id, position, body_json, archived) VALUES (?, ?, ?, ?)",
+                to_insert,
+            )
 
     @staticmethod
     def _append_event(
@@ -878,7 +949,7 @@ class SQLiteSessionStore:
         partial_text: str,
     ) -> None:
         rows = connection.execute(
-            "SELECT body_json FROM messages WHERE session_id = ? ORDER BY position",
+            "SELECT body_json FROM messages WHERE session_id=? AND archived=0 ORDER BY position",
             (session_id,),
         ).fetchall()
         messages = [json.loads(row["body_json"]) for row in rows]

@@ -41,6 +41,7 @@ type Analytics = {
   timezone: string;
   overview: {
     totalTokens: number | null;
+    knownTokens: number;
     highestDailyTokens: number | null;
     highestDailyComplete: boolean;
     longestActiveSessionMs: number | null;
@@ -55,6 +56,7 @@ type Analytics = {
   tokenCoverage: {
     knownInvocations: number;
     invocations: number;
+    unrecordedTurns: number;
     complete: boolean;
   };
   messageCoverage: { complete: boolean };
@@ -547,7 +549,7 @@ export function UsageAnalytics() {
                 <Sparkles aria-hidden="true" className="size-4" />
               </div>
               <div>
-                <strong className="block text-3xl font-semibold tabular-nums tracking-tight">{number(stats?.totalTokens)}</strong>
+                <strong className="block text-3xl font-semibold tabular-nums tracking-tight">{number(stats?.totalTokens ?? stats?.knownTokens)}</strong>
                 <span className="mt-1 block text-xs text-background/65">Across recorded model calls</span>
               </div>
             </article>
@@ -573,7 +575,7 @@ export function UsageAnalytics() {
           {!data.tokenCoverage.complete && (
             <div className="mb-5 flex flex-wrap items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm">
               <strong className="font-semibold">Token data is incomplete.</strong>
-              <span className="text-muted-foreground">Complete data is available for {number(data.tokenCoverage.knownInvocations)} of {number(data.tokenCoverage.invocations)} calls. Older history is shown as unavailable.</span>
+              <span className="text-muted-foreground">Complete provider token counts are available for {number(data.tokenCoverage.knownInvocations)} of {number(data.tokenCoverage.invocations)} recorded model calls. {data.tokenCoverage.invocations > data.tokenCoverage.knownInvocations ? `${number(data.tokenCoverage.invocations - data.tokenCoverage.knownInvocations)} recorded calls have incomplete token counts. ` : ""}{data.tokenCoverage.unrecordedTurns > 0 ? `${number(data.tokenCoverage.unrecordedTurns)} chat turns have no usage record, so their model-call status is unknown.` : ""}</span>
             </div>
           )}
 

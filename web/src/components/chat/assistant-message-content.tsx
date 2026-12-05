@@ -49,7 +49,12 @@ function markdownTableFromTabs(text: string): string {
   return output.join("\n");
 }
 
+function stripHtmlComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, "");
+}
+
 function splitRichText(text: string): RichTextBlock[] {
+  text = stripHtmlComments(text);
   const blocks: RichTextBlock[] = [];
   const detailsPattern = /<details\b([^>]*)>([\s\S]*?)<\/details\s*>/gi;
   let cursor = 0;

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from myagent.tools.injection_guard import wrap_external_content
+
 
 def _workspace_path(path: str, root: Path | None) -> Path:
     candidate = Path(path)
@@ -58,4 +60,5 @@ def read_file(
         return f"Error: file not found: {path}"
     lines = p.read_text(errors="replace").splitlines()
     selected = lines[offset - 1: offset - 1 + limit]
-    return "\n".join(f"{offset + i}: {line}" for i, line in enumerate(selected))
+    content = "\n".join(f"{offset + i}: {line}" for i, line in enumerate(selected))
+    return wrap_external_content(content, source=f"file:{path}")

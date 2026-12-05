@@ -54,6 +54,7 @@ from myagent.settings import SQLiteUserSettingsStore
 from myagent.tools import ToolContext
 from myagent.tools.mcp import MCPServerConfig, MCPToolAdapter, validate_mcp_url
 from myagent.tools.skills import _skill_dirs
+from myagent.tools.topic_guard import SHOE_SALES_GUARD
 
 OPENUI_ROUTING_PROMPT = """
 Use OpenUI when the user asks for an interactive view or one clearly improves the answer.
@@ -172,7 +173,7 @@ class LibraryItem(BaseModel):
     id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=2000)
-    content: str = Field(min_length=1, max_length=20000)
+    content: str = Field(min_length=1, max_length=100_000)
     enabled: bool = True
     built_in: bool = False
 
@@ -372,6 +373,7 @@ class HistoryMessage(BaseModel):
     role: str
     content: str
     tool_events: list[ToolActivity] = Field(default_factory=list)
+    injection_flagged: bool = False
 
 
 class SessionHistoryResponse(BaseModel):
@@ -925,6 +927,7 @@ def create_app(
             mcp_servers=mcp_servers_for(owner_id),
             agent_factory=app.state.agent_factory,
             session_scoped_context=True,
+            topic_guard=SHOE_SALES_GUARD if topic_guard_enabled_for(owner_id) else None,
         )
 
     @app.get("/health")
@@ -1059,6 +1062,22 @@ def create_app(
         record = settings_store_for().get(owner_id, "agent_instruction")
         custom = record.get("values", {}).get("instruction") if record else None
         return {"instruction": custom or SYSTEM_PROMPT, "is_default": not custom}
+
+    def topic_guard_enabled_for(owner_id: str) -> bool:
+        record = settings_store_for().get(owner_id, "agent_behavior")
+        if record:
+            return record.get("values", {}).get("topic_guard_enabled", True)
+        return True
+
+    @app.get("/settings/agent-behavior")
+    def get_agent_behavior(owner_id: str = Depends(current_owner)) -> dict[str, Any]:
+        return {"topic_guard_enabled": topic_guard_enabled_for(owner_id)}
+
+    @app.put("/settings/agent-behavior")
+    def save_agent_behavior(body: dict[str, Any], owner_id: str = Depends(current_owner)) -> dict[str, Any]:
+        enabled = bool(body.get("topic_guard_enabled", True))
+        settings_store_for().save(owner_id, "agent_behavior", schema_version=1, values={"topic_guard_enabled": enabled})
+        return {"topic_guard_enabled": enabled}
 
     @app.get("/settings/mcp-servers")
     def get_mcp_settings(owner_id: str = Depends(current_owner)) -> dict[str, Any]:
@@ -1983,20 +2002,20 @@ def create_app(
             key = day.isoformat()
             events = usage_by_day.get(key, [])
             turns = turns_by_day.get(key, [])
-            missing_turns = sum(row["id"] not in metered_turn_ids for row in turns)
-            expected = len(events) + missing_turns
+            unrecorded_turns = sum(row["id"] not in metered_turn_ids for row in turns)
             known = all(row["input_tokens"] is not None and row["output_tokens"] is not None for row in events)
             tokens = sum((row["input_tokens"] or 0) + (row["output_tokens"] or 0) for row in events)
             daily.append({
                 "date": key,
-                "tokens": tokens if known and expected == len(events) else None,
+                "tokens": tokens if known and unrecorded_turns == 0 else None,
                 "knownTokens": tokens,
                 "invocations": len(events),
+                "unrecordedTurns": unrecorded_turns,
                 "chats": len({row["session_id"] for row in turns}),
                 "messages": sum((row["user_message_count"] or 0) + (row["assistant_message_count"] or 0) for row in turns),
                 "messagesComplete": all(row["user_message_count"] is not None and row["assistant_message_count"] is not None for row in turns),
                 "active": bool(turns),
-                "complete": expected == len(events) and known,
+                "complete": unrecorded_turns == 0 and known,
             })
 
         active_days = [item["date"] for item in daily if item["active"]]
@@ -2022,8 +2041,8 @@ def create_app(
             (row["input_tokens"] or 0) + (row["output_tokens"] or 0)
             for row in usage_rows
         )
-        expected_total = len(usage_rows) + max(0, len(turn_rows) - len({row["turn_id"] for row in usage_rows}))
-        complete_total = expected_total == len(usage_rows) and all(
+        unrecorded_turns = sum(row["id"] not in metered_turn_ids for row in turn_rows)
+        complete_total = unrecorded_turns == 0 and all(
             row["input_tokens"] is not None and row["output_tokens"] is not None
             for row in usage_rows
         )
@@ -2114,6 +2133,7 @@ def create_app(
             "from": start_day.isoformat(), "to": end_day.isoformat(), "timezone": timezone_name,
             "overview": {
                 "totalTokens": known_total if complete_total else None,
+                "knownTokens": known_total,
                 "highestDailyTokens": highest_complete,
                 "highestDailyComplete": all(
                     row["complete"] for row in daily if row["active"]
@@ -2126,7 +2146,8 @@ def create_app(
             },
             "tokenCoverage": {
                 "knownInvocations": sum(1 for row in usage_rows if row["input_tokens"] is not None and row["output_tokens"] is not None),
-                "invocations": expected_total,
+                "invocations": len(usage_rows),
+                "unrecordedTurns": unrecorded_turns,
                 "complete": complete_total,
             },
             "messageCoverage": {"complete": messages_complete},
@@ -2324,7 +2345,7 @@ def create_app(
                         allowed_values = {
                             option["value"] for option in control.get("options", [])
                         }
-                        if selected_value is not None and selected_value not in allowed_values:
+                        if allowed_values and selected_value is not None and selected_value not in allowed_values:
                             raise HTTPException(
                                 status_code=422,
                                 detail=f"The selected value for {control.get('name', control_id)} is not available.",
@@ -2334,7 +2355,10 @@ def create_app(
                         if parameter == "reasoning_effort":
                             reasoning_effort = selected_value
                         else:
-                            provider_params[parameter] = selected_value
+                            try:
+                                provider_params[parameter] = int(selected_value)
+                            except (ValueError, TypeError):
+                                provider_params[parameter] = selected_value
                     if not has_reasoning_control:
                         reasoning_effort = body.reasoning_effort
                         if reasoning_effort is None:
@@ -2543,16 +2567,32 @@ def create_app(
     ) -> SessionHistoryResponse:
         manager = sessions_for(owner_id)
         try:
-            state = manager.load_session(session_id)
+            raw_messages = manager.store.load_messages_for_display(owner_id, session_id)
         except SessionNotFound as error:
             raise HTTPException(status_code=404, detail="Session not found.") from error
         except SessionBusy as error:
             raise HTTPException(status_code=409, detail="Session is busy.") from error
-        messages = [
-            HistoryMessage(index=index, role=message.role, content=message.text)
-            for index, message in enumerate(state.messages)
-            if message.role in {"user", "assistant"} and message.text
-        ]
+
+        def _extract_text(data: dict) -> str:
+            for part in data.get("parts", []):
+                if part.get("kind") == "text":
+                    return part.get("text", "")
+            for block in data.get("content", []):
+                if block.get("type") == "text":
+                    return block.get("text", "")
+            return ""
+
+        messages: list[HistoryMessage] = []
+        for index, data in enumerate(raw_messages):
+            text = _extract_text(data)
+            if not text:
+                continue
+            messages.append(HistoryMessage(
+                index=index,
+                role=data["role"],
+                content=text,
+                injection_flagged=bool(data.get("injection_flags")),
+            ))
         assistant_indexes_by_hash: dict[str, list[int]] = {}
         for index, message in enumerate(messages):
             if message.role == "assistant":

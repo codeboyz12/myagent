@@ -37,7 +37,6 @@ export async function POST(request: Request): Promise<Response> {
           model_id: parsed.data.modelId ?? null,
           reasoning_effort: parsed.data.reasoningEffort ?? null,
           model_controls: parsed.data.modelControls ?? {},
-          regenerate_previous: parsed.data.regeneratePrevious ?? false,
         }),
         signal: request.signal,
       },

@@ -31,6 +31,7 @@ export const modelSettingsSchema = z.object({
     id: z.string(),
     name: z.string(),
     parameter: z.string(),
+    type: z.enum(["select", "number"]).optional(),
     options: z.array(z.object({ label: z.string(), value: z.string() })),
     default_value: z.string().nullable(),
   })).default([]),
@@ -41,6 +42,7 @@ const modelControlDefinitionSchema = z.object({
   id: z.string(),
   name: z.string(),
   parameter: z.string(),
+  type: z.enum(["select", "number"]).optional(),
   options: z.array(z.object({ label: z.string(), value: z.string() })),
   default_value: z.string().nullable(),
 });
@@ -98,6 +100,7 @@ export const sessionHistorySchema = z.object({
       role: z.enum(["user", "assistant"]),
       content: z.string(),
       tool_events: z.array(toolActivitySchema).default([]),
+      injection_flagged: z.boolean().default(false),
     }),
   ),
 });
@@ -109,7 +112,6 @@ export const chatRequestSchema = z.object({
   modelId: z.string().min(1).max(256).nullable().optional(),
   reasoningEffort: z.enum(["default", "low", "medium", "high"]).nullable().optional(),
   modelControls: z.record(z.string(), z.string().nullable()).optional(),
-  regeneratePrevious: z.boolean().optional(),
 });
 
 export type SessionSummary = z.infer<typeof sessionSummarySchema>;
@@ -119,16 +121,19 @@ export function toUIMessages(history: SessionHistory): UIMessage[] {
   return [...history.messages]
     .sort((left, right) => left.index - right.index)
     .map((message) => ({
-    id: `${history.session_id}-${message.index}`,
-    role: message.role,
-    parts: [
-      { type: "text", text: message.content },
-      ...message.tool_events.map((activity) => ({
-        type: "data-tool-activity" as const,
-        id: activity.tool_call_id,
-        data: activity,
-      })),
-    ],
+      id: `${history.session_id}-${message.index}`,
+      role: message.role,
+      parts: [
+        { type: "text", text: message.content },
+        ...message.tool_events.map((activity) => ({
+          type: "data-tool-activity" as const,
+          id: activity.tool_call_id,
+          data: activity,
+        })),
+        ...(message.injection_flagged
+          ? [{ type: "data-injection-flag" as const, data: {} }]
+          : []),
+      ],
     }));
 }
 

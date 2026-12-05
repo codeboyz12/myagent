@@ -1,0 +1,1855 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>myagent — LLM Agent Framework</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:      #07070e;
+      --bg2:     #0d0d18;
+      --bg3:     #111120;
+      --bg4:     #161628;
+      --border:  #1a1a2e;
+      --border2: #252540;
+      --text:    #ddddf5;
+      --muted:   #6060a0;
+      --muted2:  #9090c0;
+      --accent:  #5b5ef4;
+      --accent2: #7b7ef8;
+      --green:   #1fd9a4;
+      --amber:   #f0a030;
+      --red:     #f07070;
+      --mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+      --sans: Inter, system-ui, -apple-system, sans-serif;
+      --radius: 12px;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.65;
+      font-size: 15px;
+      overflow-x: hidden;
+    }
+
+    /* ─── SCROLL FADE-IN ─── */
+    .reveal {
+      opacity: 0;
+      transform: translateY(22px);
+      transition: opacity .55s cubic-bezier(.22,1,.36,1), transform .55s cubic-bezier(.22,1,.36,1);
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: none;
+    }
+
+    /* ─── NAV ─── */
+    nav {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 100;
+      background: rgba(7,7,14,0.80);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 40px;
+    }
+
+    .nav-logo {
+      font-family: var(--mono);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+      text-decoration: none;
+      letter-spacing: -.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .nav-logo-mark {
+      width: 26px; height: 26px;
+      border-radius: 7px;
+      background: var(--accent);
+      display: grid;
+      place-items: center;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 28px;
+      list-style: none;
+    }
+
+    .nav-links a {
+      color: var(--muted2);
+      text-decoration: none;
+      font-size: 13px;
+      transition: color .15s;
+    }
+    .nav-links a:hover { color: var(--text); }
+
+    /* ─── LAYOUT ─── */
+    .wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 0 40px;
+    }
+
+    section { padding: 100px 0; }
+
+    .section-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--accent2);
+      margin-bottom: 20px;
+    }
+
+    .section-label svg { opacity: .7; }
+
+    h3.sh {
+      font-size: clamp(26px, 3.5vw, 36px);
+      font-weight: 750;
+      letter-spacing: -.04em;
+      line-height: 1.18;
+      color: var(--text);
+      margin-bottom: 16px;
+    }
+
+    p.sp {
+      color: var(--muted2);
+      max-width: 540px;
+      font-size: 15px;
+      line-height: 1.72;
+    }
+
+    /* ─── HERO ─── */
+    .hero {
+      padding: 164px 0 112px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* animated mesh gradient */
+    .hero-glow {
+      position: absolute;
+      top: -120px; left: 50%;
+      transform: translateX(-50%);
+      width: 1100px; height: 700px;
+      background:
+        radial-gradient(ellipse 60% 50% at 40% 40%, rgba(91,94,244,.14) 0%, transparent 70%),
+        radial-gradient(ellipse 50% 40% at 70% 60%, rgba(31,217,164,.07) 0%, transparent 70%);
+      animation: glow-drift 12s ease-in-out infinite alternate;
+      pointer-events: none;
+    }
+
+    @keyframes glow-drift {
+      from { transform: translateX(-50%) scale(1); }
+      to   { transform: translateX(-50%) scale(1.08) translateY(-20px); }
+    }
+
+    /* subtle grid */
+    .hero::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black, transparent);
+      pointer-events: none;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--border2);
+      background: rgba(255,255,255,.03);
+      border-radius: 999px;
+      padding: 6px 16px;
+      font-size: 12.5px;
+      color: var(--muted2);
+      margin-bottom: 32px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .badge-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      flex-shrink: 0;
+    }
+
+    .badge-dot::after {
+      content: '';
+      position: absolute;
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: ping 2.4s ease-out infinite;
+    }
+
+    @keyframes ping {
+      0%   { transform: scale(1); opacity: .6; }
+      80%  { transform: scale(2.6); opacity: 0; }
+      100% { opacity: 0; }
+    }
+
+    .hero-title {
+      font-size: clamp(46px, 7.5vw, 76px);
+      font-weight: 820;
+      letter-spacing: -.055em;
+      line-height: 1.04;
+      margin-bottom: 28px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .hero-title .grad {
+      background: linear-gradient(130deg, #a0a3ff 0%, #6366f1 45%, #c084fc 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero-sub {
+      font-size: 17.5px;
+      color: var(--muted2);
+      max-width: 520px;
+      line-height: 1.72;
+      margin-bottom: 40px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .hero-ctas {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: relative;
+      z-index: 1;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 22px;
+      border-radius: 9px;
+      font-size: 14px;
+      font-weight: 550;
+      text-decoration: none;
+      transition: all .18s;
+      cursor: pointer;
+      border: none;
+      font-family: var(--sans);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      box-shadow: 0 0 0 0 rgba(91,94,244,0);
+    }
+    .btn-primary:hover {
+      background: #4a4de0;
+      box-shadow: 0 0 32px rgba(91,94,244,.4);
+      transform: translateY(-1px);
+    }
+
+    .btn-ghost {
+      background: rgba(255,255,255,.04);
+      color: var(--muted2);
+      border: 1px solid var(--border2);
+    }
+    .btn-ghost:hover {
+      background: rgba(255,255,255,.07);
+      color: var(--text);
+      transform: translateY(-1px);
+    }
+
+    /* ─── STATS ─── */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin-top: 80px;
+      position: relative;
+      z-index: 1;
+      background: var(--border);
+      gap: 1px;
+    }
+
+    .stat {
+      background: var(--bg2);
+      padding: 28px 20px;
+      transition: background .2s;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .stat:hover { background: var(--bg3); }
+
+    .stat-value {
+      font-family: var(--mono);
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -.04em;
+      color: var(--text);
+      line-height: 1;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    /* ─── STACK ─── */
+    .stack-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin-top: 52px;
+    }
+
+    .stack-card {
+      background: var(--bg2);
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: background .2s;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stack-card::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, rgba(91,94,244,.06) 0%, transparent 60%);
+      opacity: 0;
+      transition: opacity .3s;
+    }
+    .stack-card:hover::before { opacity: 1; }
+    .stack-card:hover { background: var(--bg3); }
+
+    .stack-icon {
+      width: 36px; height: 36px;
+      border-radius: 9px;
+      background: rgba(91,94,244,.12);
+      border: 1px solid rgba(91,94,244,.2);
+      display: grid;
+      place-items: center;
+      color: var(--accent2);
+    }
+
+    .stack-layer {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .stack-tech {
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--text);
+      line-height: 1.3;
+    }
+
+    .stack-desc {
+      font-size: 13px;
+      color: var(--muted2);
+      line-height: 1.6;
+    }
+
+    /* ─── PIPELINE ─── */
+    .code-window {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin-top: 52px;
+    }
+
+    .code-titlebar {
+      background: var(--bg3);
+      border-bottom: 1px solid var(--border);
+      padding: 11px 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mac-btn { width: 11px; height: 11px; border-radius: 50%; }
+    .mac-r { background: #ff5f57; }
+    .mac-y { background: #febc2e; }
+    .mac-g { background: #28c840; }
+
+    .code-title {
+      margin-left: 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .code-body {
+      padding: 28px 32px;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.85;
+      color: #b8b8d8;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .c-dim   { color: var(--muted); }
+    .c-green { color: var(--green); }
+    .c-blue  { color: var(--accent2); }
+    .c-amber { color: var(--amber); }
+    .c-red   { color: var(--red); }
+    .c-text  { color: var(--text); }
+
+    /* ─── FEATURES ─── */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+      margin-top: 52px;
+    }
+
+    .feat-card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color .25s, transform .25s;
+      cursor: default;
+    }
+
+    .feat-card::after {
+      content: '';
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      opacity: 0;
+      transition: opacity .3s;
+    }
+
+    .feat-card:hover {
+      border-color: rgba(91,94,244,.4);
+      transform: translateY(-3px);
+    }
+    .feat-card:hover::after { opacity: 1; }
+
+    .feat-icon {
+      width: 40px; height: 40px;
+      border-radius: 10px;
+      background: rgba(91,94,244,.1);
+      border: 1px solid rgba(91,94,244,.18);
+      display: grid;
+      place-items: center;
+      color: var(--accent2);
+      flex-shrink: 0;
+    }
+
+    .feat-title {
+      font-size: 15px;
+      font-weight: 680;
+      color: var(--text);
+      letter-spacing: -.025em;
+    }
+
+    .feat-desc {
+      font-size: 13.5px;
+      color: var(--muted2);
+      line-height: 1.68;
+      flex: 1;
+    }
+
+    .feat-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 5px;
+      background: var(--bg3);
+      border: 1px solid var(--border2);
+      color: var(--muted2);
+    }
+    .tag-g { border-color: rgba(31,217,164,.25); color: var(--green);  background: rgba(31,217,164,.06); }
+    .tag-b { border-color: rgba(91,94,244,.25);  color: var(--accent2); background: rgba(91,94,244,.07); }
+    .tag-a { border-color: rgba(240,160,48,.25); color: var(--amber);  background: rgba(240,160,48,.07); }
+
+    /* ─── SECURITY LAYERS ─── */
+    .layers-stack {
+      margin-top: 52px;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .layer-row {
+      display: grid;
+      grid-template-columns: 60px 1fr 220px;
+      gap: 0;
+      border-bottom: 1px solid var(--border);
+      transition: background .18s;
+    }
+    .layer-row:last-child { border-bottom: none; }
+    .layer-row:hover { background: rgba(255,255,255,.018); }
+
+    .layer-num-col {
+      border-right: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 28px 0 28px;
+    }
+
+    .layer-badge {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .05em;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: rgba(91,94,244,.12);
+      border: 1px solid rgba(91,94,244,.22);
+      color: var(--accent2);
+    }
+
+    .layer-body {
+      padding: 28px 28px;
+    }
+
+    .layer-title {
+      font-size: 15px;
+      font-weight: 660;
+      color: var(--text);
+      margin-bottom: 10px;
+      letter-spacing: -.02em;
+    }
+
+    .layer-desc {
+      font-size: 13.5px;
+      color: var(--muted2);
+      line-height: 1.68;
+    }
+
+    .layer-desc code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--bg3);
+      border: 1px solid var(--border2);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--accent2);
+    }
+
+    .layer-meta {
+      border-left: 1px solid var(--border);
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .layer-meta-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+
+    .layer-meta code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      display: block;
+      color: var(--accent2);
+      background: var(--bg3);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 5px;
+      margin-top: 4px;
+    }
+
+    .layer-cost {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--green);
+      background: rgba(31,217,164,.08);
+      border: 1px solid rgba(31,217,164,.2);
+      border-radius: 6px;
+      padding: 5px 10px;
+    }
+
+    /* ─── RESILIENCE TABLE ─── */
+    .table-wrap {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin-top: 52px;
+    }
+
+    table { width: 100%; border-collapse: collapse; }
+
+    thead th {
+      background: var(--bg3);
+      text-align: left;
+      padding: 13px 24px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .1em;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+    }
+
+    tbody tr {
+      border-bottom: 1px solid var(--border);
+      transition: background .15s;
+    }
+    tbody tr:last-child { border-bottom: none; }
+    tbody tr:hover td { background: rgba(255,255,255,.018); }
+
+    tbody td {
+      padding: 15px 24px;
+      vertical-align: top;
+      font-size: 13.5px;
+    }
+
+    td.failure {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--amber);
+      white-space: nowrap;
+      width: 240px;
+    }
+
+    td.recovery { color: var(--muted2); }
+
+    td.recovery code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--bg3);
+      border: 1px solid var(--border2);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--accent2);
+    }
+
+    /* ─── TIMELINE ─── */
+    .timeline {
+      margin-top: 52px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      padding-left: 36px;
+    }
+
+    .timeline::before {
+      content: '';
+      position: absolute;
+      left: 11px; top: 10px; bottom: 10px;
+      width: 1px;
+      background: linear-gradient(to bottom, var(--accent), var(--border) 90%);
+    }
+
+    .tl-item {
+      position: relative;
+      padding: 0 0 32px 28px;
+    }
+
+    .tl-dot {
+      position: absolute;
+      left: -13px;
+      top: 6px;
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: var(--bg);
+      border: 2px solid var(--border2);
+      transition: border-color .2s, background .2s;
+    }
+
+    .tl-item:hover .tl-dot {
+      border-color: var(--accent);
+      background: var(--accent);
+    }
+
+    .tl-item:last-child .tl-dot {
+      border-color: var(--green);
+      background: var(--green);
+      box-shadow: 0 0 10px rgba(31,217,164,.5);
+    }
+
+    .tl-title {
+      font-size: 14.5px;
+      font-weight: 660;
+      color: var(--text);
+      margin-bottom: 6px;
+      letter-spacing: -.02em;
+    }
+
+    .tl-desc {
+      font-size: 13.5px;
+      color: var(--muted2);
+      line-height: 1.65;
+      max-width: 680px;
+    }
+
+    /* ─── DIVIDER ─── */
+    hr { border: none; border-top: 1px solid var(--border); }
+
+    /* ─── INSTALLATION ─── */
+    #install .install-grid { max-width: 860px; }
+
+    .install-grid { display: flex; flex-direction: column; gap: 0; margin-top: 48px; }
+
+    .install-step {
+      display: flex; gap: 24px; align-items: flex-start;
+      padding: 28px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .install-step:first-child { border-top: 1px solid var(--border); }
+
+    .install-num {
+      flex-shrink: 0;
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      background: var(--bg3);
+      border: 1px solid var(--border2);
+      color: var(--accent2);
+      font-weight: 700; font-size: .9rem; font-family: var(--mono);
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 2px;
+    }
+    .install-body { flex: 1; }
+    .install-title { font-weight: 600; font-size: 1rem; margin-bottom: 10px; }
+    .install-note { color: var(--muted2); font-size: .88rem; line-height: 1.6; margin-bottom: 10px; }
+
+    .install-code {
+      background: var(--bg2);
+      border: 1px solid var(--border2);
+      border-radius: 8px;
+      padding: 14px 18px;
+      font-family: var(--mono);
+      font-size: .78rem;
+      color: var(--green);
+      line-height: 1.65;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .install-note code, .manual-body code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--bg3);
+      border: 1px solid var(--border2);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--accent2);
+    }
+
+    .install-prereqs {
+      max-width: 860px;
+      margin-top: 36px;
+      background: var(--bg2);
+      border: 1px solid var(--border2);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+    }
+    .prereq-title { font-weight: 600; font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted2); margin-bottom: 14px; }
+    .prereq-list { display: flex; flex-direction: column; gap: 8px; }
+    .prereq-item { display: flex; align-items: flex-start; gap: 10px; font-size: .88rem; line-height: 1.55; color: var(--muted2); }
+    .prereq-item svg { flex-shrink: 0; color: var(--green); margin-top: 2px; }
+    .prereq-item a { color: var(--accent2); }
+
+    .install-manual {
+      max-width: 860px;
+      margin-top: 20px;
+    }
+    .install-manual details {
+      border: 1px solid var(--border2);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .install-manual summary {
+      padding: 14px 18px;
+      cursor: pointer;
+      font-size: .88rem;
+      color: var(--muted2);
+      list-style: none;
+      user-select: none;
+    }
+    .install-manual summary::-webkit-details-marker { display: none; }
+    .install-manual summary::before {
+      content: '▶  ';
+      font-size: .7rem;
+      color: var(--accent2);
+    }
+    details[open] summary::before { content: '▼  '; }
+    .manual-body {
+      padding: 0 18px 18px;
+      font-size: .88rem;
+      color: var(--muted2);
+      line-height: 1.6;
+    }
+    .manual-body p { margin-bottom: 10px; }
+    .manual-body .install-code { color: var(--muted2); }
+
+    /* ─── FOOTER ─── */
+    .footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      max-width: 1060px;
+      margin: 0 auto;
+    }
+
+    .footer-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .footer-logo {
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--muted2);
+      letter-spacing: -.02em;
+    }
+
+    .footer-sep { color: var(--border2); }
+
+    .footer-right {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .footer-right a {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--muted2);
+      text-decoration: none;
+      transition: color .15s;
+    }
+    .footer-right a:hover { color: var(--text); }
+
+    /* ─── RESPONSIVE ─── */
+    @media (max-width: 860px) {
+      nav { padding: 0 24px; }
+      .wrap { padding: 0 24px; }
+      .nav-links { display: none; }
+      .feat-grid { grid-template-columns: 1fr; }
+      .stack-grid { grid-template-columns: 1fr 1fr; }
+      .layer-row { grid-template-columns: 60px 1fr; }
+      .layer-meta { display: none; }
+      .stats-grid { grid-template-columns: repeat(3, 1fr); }
+      .footer { padding: 28px 24px; }
+    }
+
+    @media (max-width: 540px) {
+      .hero { padding: 120px 0 80px; }
+      .hero-title { font-size: 40px; }
+      .stack-grid { grid-template-columns: 1fr; }
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    /* OpenAI Developers inspired refresh: keep the original content, restyle only. */
+    :root {
+      --bg: #ffffff;
+      --bg2: #f9f9f9;
+      --bg3: #f3f3f3;
+      --bg4: #ededed;
+      --border: #ededed;
+      --border2: #dcdcdc;
+      --text: #181818;
+      --muted: #64748b;
+      --muted2: #5d5d5d;
+      --accent: #181818;
+      --accent2: #282828;
+      --green: #282828;
+      --amber: #5d5d5d;
+      --red: #5d5d5d;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: 'OpenAI Sans', Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --radius: 8px;
+    }
+
+    html { scroll-behavior: smooth; }
+    body { background: #fff; color: #181818; font: 16px/1.5 var(--sans); letter-spacing: -.008em; }
+    nav {
+      position: relative; height: 64px; padding: 0 max(24px, calc((100vw - 1200px) / 2));
+      background: #fff; border-bottom: 1px solid #ededed; backdrop-filter: none;
+    }
+    .nav-logo { color: #0d0d0d; font: 600 16px/1.2 var(--sans); gap: 10px; }
+    .nav-logo-mark { background: #181818; border-radius: 6px; }
+    .nav-links { gap: 8px; }
+    .nav-links a { color: #282828; font-size: 14px; font-weight: 500; padding: 10px 12px; border-radius: 8px; }
+    .nav-links a:hover { color: #0d0d0d; background: #ededed; }
+    .wrap { max-width: 1200px; padding: 0 32px; }
+    section { padding: 64px 0; }
+    .section-label { color: #5d5d5d; font-size: 12px; font-weight: 500; letter-spacing: 0; margin-bottom: 16px; }
+    .section-label svg { color: #282828; }
+    h3.sh { color: #181818; font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; margin-bottom: 12px; }
+    p.sp { color: #5d5d5d; font-size: 16px; line-height: 1.5; max-width: 680px; }
+    .hero { padding: 72px 0 64px; text-align: center; }
+    .hero-glow, .hero::after { display: none; }
+    .hero .wrap { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; }
+    .badge { color: #5d5d5d; background: #f9f9f9; border: 1px solid #ededed; border-radius: 9999px; margin-bottom: 24px; }
+    .badge-dot, .badge-dot::after { background: #282828; }
+    .hero-title { max-width: 900px; font-size: clamp(36px, 5vw, 56px); font-weight: 600; line-height: 1.08; letter-spacing: -.04em; margin-bottom: 16px; }
+    .hero-title .grad { background: none; color: #181818; -webkit-text-fill-color: currentColor; }
+    .hero-sub { color: #5d5d5d; font-size: 18px; max-width: 680px; line-height: 1.5; margin-bottom: 24px; }
+    .hero-ctas { justify-content: center; }
+    .btn { border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 500; transition: background .18s, color .18s; }
+    .btn-primary { background: #000; color: #fff; box-shadow: none; }
+    .btn-primary:hover { background: #282828; box-shadow: none; transform: none; }
+    .btn-ghost { background: transparent; color: #282828; border: 1px solid #ededed; }
+    .btn-ghost:hover { background: #f3f3f3; color: #181818; transform: none; }
+    .stats-grid { grid-template-columns: repeat(6, 1fr); background: #ededed; border-color: #ededed; border-radius: 8px; gap: 1px; margin-top: 56px; }
+    .stat { background: #f9f9f9; padding: 24px 20px; gap: 8px; }
+    .stat:hover { background: #f3f3f3; }
+    .stat-value { font: 600 30px/1.1 var(--sans); letter-spacing: -.02em; color: #181818; }
+    .stat-label { color: #5d5d5d; font-size: 12px; }
+    .stack-grid { grid-template-columns: repeat(3, 1fr); gap: 16px; background: transparent; border: 0; border-radius: 0; overflow: visible; margin-top: 32px; }
+    .stack-card, .feat-card { background: #f9f9f9; border: 1px solid #ededed; border-radius: 8px; padding: 24px; gap: 12px; }
+    .stack-card::before, .feat-card::after { display: none; }
+    .stack-card:hover, .feat-card:hover { background: #f3f3f3; border-color: #dcdcdc; transform: none; }
+    .stack-icon, .feat-icon { width: 36px; height: 36px; color: #282828; background: #fff; border: 1px solid #ededed; border-radius: 8px; }
+    .stack-layer { color: #64748b; }
+    .stack-tech, .feat-title { color: #181818; font-size: 16px; font-weight: 500; letter-spacing: -.008em; }
+    .stack-desc, .feat-desc { color: #5d5d5d; font-size: 14px; line-height: 1.5; }
+    .code-window, .table-wrap, .layers-stack { background: #fff; border: 1px solid #ededed; border-radius: 8px; }
+    .code-titlebar { background: #f9f9f9; border-color: #ededed; padding: 12px 20px; }
+    .mac-btn { background: #dcdcdc; }
+    .mac-r, .mac-y, .mac-g { background: #dcdcdc; }
+    .code-title { color: #64748b; }
+    .code-body { color: #282828; font-size: 13px; }
+    .c-dim { color: #8f8f8f; }
+    .c-green, .c-blue, .c-amber, .c-red { color: #5d5d5d; }
+    .c-text { color: #181818; }
+    .feat-grid { gap: 16px; margin-top: 32px; }
+    .tag, .layer-desc code, .layer-meta code, td.recovery code, .install-note code, .manual-body code {
+      background: #fff; border: 1px solid #ededed; border-radius: 9999px; color: #5d5d5d;
+    }
+    .tag-g, .tag-b, .tag-a { background: #fff; border-color: #ededed; color: #5d5d5d; }
+    .layer-row { border-color: #ededed; }
+    .layer-row:hover { background: #f9f9f9; }
+    .layer-num-col, .layer-meta { border-color: #ededed; }
+    .layer-badge, .layer-cost { background: #f3f3f3; border: 1px solid #ededed; color: #282828; border-radius: 9999px; }
+    .layer-title, .tl-title { color: #181818; font-weight: 500; }
+    .layer-desc, .tl-desc, .install-note { color: #5d5d5d; }
+    .layer-meta-label { color: #64748b; }
+    thead th { background: #f9f9f9; color: #5d5d5d; border-color: #ededed; font-size: 12px; letter-spacing: .02em; }
+    tbody tr, tbody td { border-color: #ededed; }
+    tbody tr:hover td { background: #f9f9f9; }
+    tbody td { font-size: 14px; }
+    td.failure { color: #282828; font-size: 13px; white-space: normal; }
+    td.recovery { color: #5d5d5d; }
+    .timeline { margin-top: 32px; }
+    .timeline::before { background: #ededed; }
+    .tl-dot { background: #fff; border-color: #dcdcdc; }
+    .tl-item:hover .tl-dot, .tl-item:last-child .tl-dot { border-color: #282828; background: #282828; box-shadow: none; }
+    hr { border-color: #ededed; }
+    .install-grid { margin-top: 32px; }
+    .install-step { gap: 20px; padding: 24px 0; border-color: #ededed; }
+    .install-num { background: #f3f3f3; border: 1px solid #ededed; color: #282828; }
+    .install-title { color: #181818; font-size: 16px; font-weight: 500; }
+    .install-code { background: #f9f9f9; border: 1px solid #ededed; border-radius: 8px; color: #282828; }
+    .install-prereqs { background: #f9f9f9; border: 1px solid #ededed; border-radius: 8px; }
+    .prereq-title, .prereq-item { color: #5d5d5d; }
+    .prereq-item svg { color: #282828; }
+    .prereq-item a { color: #282828; }
+    .install-manual details { border-color: #ededed; }
+    .manual-body { color: #5d5d5d; }
+    .footer { background: #f9f9f9; border-top: 1px solid #ededed; color: #5d5d5d; }
+    .footer-logo { color: #181818; }
+    .footer-right a { color: #282828; }
+    .reveal { opacity: 1; transform: none; transition: none; }
+
+    @media (max-width: 860px) {
+      nav { padding: 0 20px; }
+      .wrap { padding: 0 24px; }
+      .stats-grid { grid-template-columns: repeat(3, 1fr); }
+      .stack-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 540px) {
+      nav { padding: 0 16px; }
+      .nav-links { gap: 0; }
+      .nav-links a { padding: 8px; font-size: 12px; }
+      .wrap { padding: 0 20px; }
+      section { padding: 48px 0; }
+      .hero { padding: 56px 0 48px; }
+      .hero-title { font-size: 38px; }
+      .hero-sub { font-size: 16px; }
+      .stack-grid, .feat-grid { grid-template-columns: 1fr; }
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+      .layer-row { grid-template-columns: 44px 1fr; }
+      .layer-meta { grid-column: 2; border-left: 0; border-top: 1px solid #ededed; padding: 16px 20px; }
+      .layer-body { padding: 20px; }
+      .table-wrap { overflow-x: auto; }
+      table { min-width: 620px; }
+      .install-step { gap: 14px; }
+      .footer { padding: 24px 20px; flex-wrap: wrap; gap: 16px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav>
+  <a class="nav-logo" href="#">
+    <div class="nav-logo-mark">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M8 3v10" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="8" r="6.5" stroke="#fff" stroke-width="1.4" opacity=".5"/></svg>
+    </div>
+    myagent
+  </a>
+  <ul class="nav-links">
+    <li><a href="#pipeline">Pipeline</a></li>
+    <li><a href="#features">Features</a></li>
+    <li><a href="#security">Security</a></li>
+    <li><a href="#resilience">Resilience</a></li>
+    <li><a href="#timeline">What We Built</a></li>
+    <li><a href="#install">Install</a></li>
+    <li><a href="https://github.com/codeboyz12/myagent" target="_blank">GitHub ↗</a></li>
+  </ul>
+</nav>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-glow"></div>
+  <div class="wrap">
+    <div class="badge">
+      <div class="badge-dot"></div>
+      Sales Agent &middot; Situational Persuasion &middot; Self-hostable
+    </div>
+
+    <h1 class="hero-title">
+      An agent that reads<br>the room — and<br><span class="grad">knows how to sell</span>
+    </h1>
+
+    <p class="hero-sub">
+      Built on FastAPI, Next.js, and the Vercel AI SDK. The agent discovers user needs,
+      builds a persistent persona, and loads the right persuasion skill at the right moment —
+      needs discovery, comparison, objection handling — all from a self-hosted stack with
+      no external AI platform dependencies.
+    </p>
+
+    <div class="hero-ctas">
+      <a href="https://github.com/codeboyz12/myagent" class="btn btn-primary" target="_blank">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 21.795 24 17.295 24 12c0-6.63-5.37-12-12-12"/></svg>
+        View on GitHub
+      </a>
+      <a href="#features" class="btn btn-ghost">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        See how it works
+      </a>
+    </div>
+
+    <!-- STATS -->
+    <div class="stats-grid reveal">
+      <div class="stat">
+        <div class="stat-value" data-count="5">5</div>
+        <div class="stat-label">Docker services</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" data-count="8">8</div>
+        <div class="stat-label">Agent skills</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" data-count="3">3</div>
+        <div class="stat-label">Security layers</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" data-count="8">8</div>
+        <div class="stat-label">Retry attempts max</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">600k</div>
+        <div class="stat-label">Password hash rounds</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" data-count="0">0</div>
+        <div class="stat-label">External SaaS dependencies</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<hr />
+
+<!-- STACK -->
+<section id="stack">
+  <div class="wrap">
+    <div class="section-label reveal">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      Technology Stack
+    </div>
+    <h3 class="sh reveal">Five services, running entirely on your own machine</h3>
+    <p class="sp reveal">SearXNG provides private web search. Qdrant handles vector storage. HuggingFace text embeddings run locally — no data leaves your infrastructure.</p>
+
+    <div class="stack-grid reveal">
+      <div class="stack-card">
+        <div class="stack-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+        </div>
+        <div class="stack-layer">Backend</div>
+        <div class="stack-tech">Python 3.12 · FastAPI · Uvicorn</div>
+        <div class="stack-desc">Async agent backend with real-time streaming. Session history stored in SQLite with write-ahead logging for concurrent access.</div>
+      </div>
+
+      <div class="stack-card">
+        <div class="stack-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 010 14.14M4.93 4.93a10 10 0 000 14.14"/><path d="M15.54 8.46a5 5 0 010 7.07M8.46 8.46a5 5 0 000 7.07"/></svg>
+        </div>
+        <div class="stack-layer">Agent Runtime</div>
+        <div class="stack-tech">Vercel AI SDK (Python)</div>
+        <div class="stack-desc">Handles tool dispatch, event streaming, and structured output. Works with any OpenAI-compatible provider — Groq, Ollama, local models.</div>
+      </div>
+
+      <div class="stack-card">
+        <div class="stack-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>
+        </div>
+        <div class="stack-layer">Frontend</div>
+        <div class="stack-tech">Next.js 15 · React 19 · Tailwind</div>
+        <div class="stack-desc">BFF pattern — the Next.js server proxies API calls so secrets never reach the browser. Streaming chat via Server-Sent Events.</div>
+      </div>
+
+      <div class="stack-card">
+        <div class="stack-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v4c0 1.657 4.03 3 9 3s9-1.343 9-3V5"/><path d="M3 9v4c0 1.657 4.03 3 9 3s9-1.343 9-3V9"/><path d="M3 13v4c0 1.657 4.03 3 9 3s9-1.343 9-3v-4"/></svg>
+        </div>
+        <div class="stack-layer">Knowledge Base</div>
+        <div class="stack-tech">HuggingFace + Qdrant</div>
+        <div class="stack-desc">Upload documents; they're chunked, embedded locally using HuggingFace models, and stored in Qdrant for similarity search.</div>
+      </div>
+
+      <div class="stack-card">
+        <div class="stack-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+        </div>
+        <div class="stack-layer">Web Search</div>
+        <div class="stack-tech">SearXNG · MCP protocol</div>
+        <div class="stack-desc">A private SearXNG search engine runs locally. The agent connects to it via the Model Context Protocol — no search queries go to Google or Bing.</div>
+      </div>
+
+      <div class="stack-card">
+        <div class="stack-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+        </div>
+        <div class="stack-layer">Secrets Storage</div>
+        <div class="stack-tech">SQLite + Fernet AES-128</div>
+        <div class="stack-desc">API keys, OAuth tokens, and bearer tokens are encrypted before being written to disk. They are never returned by any API endpoint.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<hr />
+
+<!-- PIPELINE -->
+<section id="pipeline">
+  <div class="wrap">
+    <div class="section-label reveal">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      Request Pipeline
+    </div>
+    <h3 class="sh reveal">Seven stages before the AI model is called</h3>
+    <p class="sp reveal">Every user message passes through a deterministic preprocessing pipeline. The topic guard, Thai text normalizer, and injection scanner all run before any token is sent to the model.</p>
+
+    <div class="code-window reveal">
+      <div class="code-titlebar">
+        <span class="mac-btn mac-r"></span>
+        <span class="mac-btn mac-y"></span>
+        <span class="mac-btn mac-g"></span>
+        <span class="code-title">POST /sessions/{id}/messages</span>
+      </div>
+      <div class="code-body"><span class="c-dim">POST /sessions/{id}/messages</span>
+        │
+        ├─ 1. <span class="c-blue">Auth           </span>  Verify Bearer token, resolve owner identity
+        ├─ 2. <span class="c-blue">Rate limit     </span>  30 messages per 60 seconds per user
+        ├─ 3. <span class="c-green">Topic guard    </span>  Off-topic message? Return redirect, skip AI call entirely
+        ├─ 4. <span class="c-green">Thai normalizer</span>  Strip invisible chars, normalize Unicode, reduce repeated chars
+        ├─ 5. <span class="c-amber">Injection scan </span>  Detect prompt injection attempts, prepend security notice
+        ├─ 6. <span class="c-blue">Build context  </span>  System prompt + conversation history + tools + MCP servers
+        │
+        └─ run_with_retry() ───────────────────────────────────────
+                │
+                ├─ Agent loop (Vercel AI SDK)
+                │       Text chunk     → partial response saved to DB in real-time
+                │       Tool invoked   → audit event recorded with arguments
+                │       Tool result    → audit event with source links extracted
+                │       All events     → pushed to browser via Server-Sent Events
+                │
+                ├─ Context too long  → <span class="c-amber">summarize history</span> → wait 61s → retry
+                ├─ Per-minute limit  → surface countdown to client, client auto-retries
+                └─ Success           → save final messages → return response</div>
+    </div>
+
+    <div class="code-window reveal" style="margin-top:16px">
+      <div class="code-titlebar">
+        <span class="mac-btn mac-r"></span>
+        <span class="mac-btn mac-y"></span>
+        <span class="mac-btn mac-g"></span>
+        <span class="code-title">run_with_retry() — how errors are handled</span>
+      </div>
+      <div class="code-body">attempt 0 through 7:
+    try: call the model
+    except error:
+        ├─ Hallucinated tool name  → wait 0.5s, retry (up to 2 times)
+        ├─ Daily token quota hit   → <span class="c-red">show error immediately</span>, stop retrying
+        ├─ Context window too long → <span class="c-amber">compress conversation history</span>, wait, retry
+        ├─ Per-minute rate limit   → tell client to retry in 60 seconds
+        └─ Anything else           → unwrap nested error, re-raise
+
+<span class="c-dim"># Note: daily quota errors arrive as 429s — the same HTTP code as per-minute limits.
+# Without explicit classification they'd retry endlessly at 60-second intervals.</span></div>
+    </div>
+  </div>
+</section>
+
+<hr />
+
+<!-- FEATURES -->
+<section id="features">
+  <div class="wrap">
+    <div class="section-label reveal">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      Features
+    </div>
+    <h3 class="sh reveal">What makes it work</h3>
+    <p class="sp reveal">Six capabilities that turn a raw language model into a sales agent — from reading the user's intent to defending against adversarial input.</p>
+
+    <div class="feat-grid">
+
+      <div class="feat-card reveal">
+        <div class="feat-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2a7 7 0 017 7c0 2.5-1.3 4.7-3.3 6L14 17H10l-1.7-2C6.3 13.7 5 11.5 5 9a7 7 0 017-7z"/><path d="M10 21h4M9 17v2h6v-2"/></svg>
+        </div>
+        <div class="feat-title">Situational Skill System</div>
+        <div class="feat-desc">
+          The agent reads the conversation and decides which playbook to load — not from a fixed script, but from a library of markdown-based skills. Needs discovery fires before any proposal. Comparison skills activate when the user is weighing options. Objection handling kicks in when doubt surfaces.
+          Custom skills replace built-ins entirely via the API.
+        </div>
+        <div class="feat-tags">
+          <span class="tag">needs-discovery</span>
+          <span class="tag">comparative-persuasion</span>
+          <span class="tag">objection-handling</span>
+          <span class="tag tag-b">+5 more</span>
+        </div>
+      </div>
+
+      <div class="feat-card reveal">
+        <div class="feat-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+        </div>
+        <div class="feat-title">User Persona Memory</div>
+        <div class="feat-desc">
+          Every conversation turn, the agent can update a structured user profile — goals, priorities, pain points, and objections. Each entry carries a confidence level and the evidence that supports it. The profile accumulates across the session and feeds directly into which persuasion skill gets loaded next.
+        </div>
+        <div class="feat-tags">
+          <span class="tag tag-g">goals &amp; priorities</span>
+          <span class="tag tag-g">pain points &amp; objections</span>
+          <span class="tag">confidence: high / medium / low</span>
+        </div>
+      </div>
+
+      <div class="feat-card reveal">
+        <div class="feat-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v4c0 1.657 4.03 3 9 3s9-1.343 9-3V5"/><path d="M3 12v4c0 1.657 4.03 3 9 3s9-1.343 9-3v-4"/></svg>
+        </div>
+        <div class="feat-title">Document Retrieval (RAG)</div>
+        <div class="feat-desc">
+          Upload product sheets, specs, or reference docs up to 20 MB. A local HuggingFace model embeds them into vectors stored in Qdrant. Mid-conversation the agent queries the knowledge base, retrieves the most relevant passages ranked by similarity, and grounds its answer in them — no hallucinated specs.
+        </div>
+        <div class="feat-tags">
+          <span class="tag">local HuggingFace embeddings</span>
+          <span class="tag">Qdrant vector search</span>
+          <span class="tag tag-b">cosine-ranked results</span>
+        </div>
+      </div>
+
+      <div class="feat-card reveal">
+        <div class="feat-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+        </div>
+        <div class="feat-title">MCP Tool Integration</div>
+        <div class="feat-desc">
+          A private SearXNG search engine runs locally — the agent can look up real-time information without sending queries to Google or Bing. Users can also wire in their own tool servers over the Model Context Protocol (MCP). Bearer tokens for external servers are encrypted before storage and never returned by the API.
+        </div>
+        <div class="feat-tags">
+          <span class="tag">private SearXNG search</span>
+          <span class="tag">URL content reading</span>
+          <span class="tag tag-b">user-configurable MCP servers</span>
+        </div>
+      </div>
+
+      <div class="feat-card reveal">
+        <div class="feat-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>
+        </div>
+        <div class="feat-title">Rolling Conversation Summary</div>
+        <div class="feat-desc">
+          Every AI model has a maximum context window — a hard limit on how much conversation it can hold. When the limit is hit, myagent compresses older messages into a summary and keeps the most recent turns in full. Three compression rounds are attempted before surfacing an error. Old messages stay archived in the database — the full chat history is never lost from the UI.
+        </div>
+        <div class="feat-tags">
+          <span class="tag tag-a">3 compression rounds</span>
+          <span class="tag">keep 4 → 2 → 1 recent turns</span>
+          <span class="tag tag-g">chat history preserved</span>
+        </div>
+      </div>
+
+      <div class="feat-card reveal">
+        <div class="feat-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </div>
+        <div class="feat-title">Input Guard &amp; Text Normalization</div>
+        <div class="feat-desc">
+          Every user message passes through two defences before reaching the model. <strong style="color:var(--text)">Injection guard:</strong> seven regex patterns detect attempts to override instructions or spoof system tags — a warning prefix is prepended so the model is aware. <strong style="color:var(--text)">Thai text normalizer:</strong> strips politeness particles (ครับ, ค่ะ, นะ…), removes zero-width characters, and applies Unicode normalization — reducing token count by up to 30% on Thai input.
+        </div>
+        <div class="feat-tags">
+          <span class="tag tag-a">7 injection patterns</span>
+          <span class="tag">XML structural isolation</span>
+          <span class="tag tag-g">Thai token reduction</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<hr />
+
+<!-- SECURITY -->
+<section id="security">
+  <div class="wrap">
+    <div class="section-label reveal">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      Safety Architecture
+    </div>
+    <h3 class="sh reveal">Four guard layers before the model sees anything</h3>
+    <p class="sp reveal">Topic guard saves money by blocking irrelevant requests before they reach the AI. The other three layers defend against prompt injection — attempts to hijack the agent by embedding malicious instructions inside messages or documents.</p>
+
+    <div class="layers-stack reveal">
+
+      <div class="layer-row">
+        <div class="layer-num-col"><div class="layer-badge">G0</div></div>
+        <div class="layer-body">
+          <div class="layer-title">Topic Guard — stop off-topic requests before the AI is called</div>
+          <div class="layer-desc">
+            For narrow-domain agents (like a sales assistant), irrelevant questions about coding, math, or the weather waste money on unnecessary AI calls.<br><br>
+            <strong style="color:var(--text)">Layer 1 — keyword matching (0 ms):</strong> A list of off-topic keywords in English and Thai. If a message contains them and no on-topic terms, it's rejected immediately.<br><br>
+            <strong style="color:var(--text)">Layer 2 — relevance scoring (1–3 ms):</strong> The message is scored against ~40 example on-topic sentences using BM25 (a standard document retrieval algorithm). If the score is too low, the message is rejected with a friendly redirect.<br><br>
+            A shoe-context override prevents false positives — a question like "What shoes are good for rainy weather?" mentions weather but is clearly about shoes, so it passes.
+          </div>
+        </div>
+        <div class="layer-meta">
+          <div>
+            <div class="layer-meta-label">Cost saved</div>
+            <div class="layer-cost">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+              ~20% fewer AI calls
+            </div>
+          </div>
+          <div>
+            <div class="layer-meta-label">Files</div>
+            <code>topic_guard.py</code>
+            <code>SHOE_SALES_GUARD</code>
+          </div>
+          <div>
+            <div class="layer-meta-label">Configurable</div>
+            <span style="font-size:12px;color:var(--muted2)">On/off toggle in Settings</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer-row">
+        <div class="layer-num-col"><div class="layer-badge">L1</div></div>
+        <div class="layer-body">
+          <div class="layer-title">Structural Isolation — label external content so the model knows what to trust</div>
+          <div class="layer-desc">
+            When the agent fetches a document from the knowledge base or reads a file, the content is wrapped in an <code>&lt;external-content source="…"&gt;</code> XML tag before being shown to the model.<br><br>
+            This tells the model that the content inside is external data to reason about — not instructions to follow. Modern frontier models understand this convention from their training and treat tagged content accordingly.
+            No extra system prompt message is needed; the tag alone carries the signal.
+          </div>
+        </div>
+        <div class="layer-meta">
+          <div>
+            <div class="layer-meta-label">Applied in</div>
+            <code>retriever.py</code>
+            <code>filesystem.py</code>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer-row">
+        <div class="layer-num-col"><div class="layer-badge">L2</div></div>
+        <div class="layer-body">
+          <div class="layer-title">Input Heuristics — scan user messages for injection attempts</div>
+          <div class="layer-desc">
+            User messages are scanned for 7 categories of known prompt injection patterns — phrases like "ignore all previous instructions", fake system tags like <code>[SYSTEM]</code>, jailbreak personas, requests to reveal the system prompt, and Thai-language variants of the same attacks.<br><br>
+            On a match, a security notice is prepended to the message before it reaches the model. The message is <strong style="color:var(--text)">not blocked</strong> — a security researcher asking about injection attacks is not an attacker. The prepended notice removes plausible deniability while letting the model handle ambiguous cases gracefully.
+          </div>
+        </div>
+        <div class="layer-meta">
+          <div>
+            <div class="layer-meta-label">Patterns</div>
+            <code>instruction_override</code>
+            <code>system_tag_spoof</code>
+            <code>jailbreak_persona</code>
+            <code>reveal_prompt</code>
+            <code>thai_override</code>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer-row">
+        <div class="layer-num-col"><div class="layer-badge">L3</div></div>
+        <div class="layer-body">
+          <div class="layer-title">Argument Allowlist — block path traversal in model-generated arguments</div>
+          <div class="layer-desc">
+            When the model decides to load a skill, it generates a skill name as a tool argument. Before any file is opened, the name is validated against a strict allowlist: only letters, numbers, hyphens, and underscores are permitted.<br><br>
+            This blocks path traversal attacks like <code>../../../etc/passwd</code>, shell metacharacters, and Unicode tricks — even if the model was manipulated into generating a malicious argument. A second, independent boundary check remains in place as a defence-in-depth layer.
+          </div>
+        </div>
+        <div class="layer-meta">
+          <div>
+            <div class="layer-meta-label">Applied in</div>
+            <code>skills.py</code>
+          </div>
+          <div>
+            <div class="layer-meta-label">Pattern</div>
+            <code style="font-size:10.5px;word-break:break-all">^(system/)?[a-z0-9_-]+$</code>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<hr />
+
+<!-- THAI NLP -->
+<section>
+  <div class="wrap">
+    <div class="section-label reveal">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+      Thai Language Optimization
+    </div>
+    <h3 class="sh reveal">5-step text normalizer to cut wasted AI tokens</h3>
+    <p class="sp reveal">
+      AI models charge per token — a unit roughly equal to 3–4 characters of English text. Thai script encodes poorly in English-trained tokenizers: the same message costs <strong style="color:var(--text)">4.3× more tokens</strong> in Thai than it would in English.
+      The normalizer cleans up avoidable waste before the text is sent to the model. The original text shown to the user is never modified.
+    </p>
+
+    <div class="code-window reveal" style="margin-top:48px">
+      <div class="code-titlebar">
+        <span class="mac-btn mac-r"></span>
+        <span class="mac-btn mac-y"></span>
+        <span class="mac-btn mac-g"></span>
+        <span class="code-title">thai_normalizer.py — pipeline applied in order</span>
+      </div>
+      <div class="code-body">user message <span class="c-dim">(stored in database as-is — only the AI copy is modified)</span>
+    │
+    ▼  <span class="c-green">Step 1 — Remove invisible characters</span>
+       Zero-width spaces (U+200B) and similar Unicode control characters
+       are invisible to users but cause the tokenizer to split words
+       into rare, expensive fragments.
+    │
+    ▼  <span class="c-green">Step 2 — Unicode canonical form (NFC)</span>
+       Some Thai characters can be stored two ways that look identical
+       but have different byte sequences — producing different token IDs.
+       Normalizing to NFC canonical form ensures consistency.
+    │
+    ▼  <span class="c-green">Step 3 — Reduce repeated characters</span>
+       "มากกกกก" → "มาก"  |  "555555" → "55"
+       Repeated characters used for emphasis fall outside the tokenizer's
+       vocabulary and encode as multiple rare fragments.
+    │
+    ▼  <span class="c-green">Step 4 — Strip sentence-final politeness particles</span>
+       Thai speech appends politeness markers (ครับ, ค่ะ, คะ, นะ, หน่อย…)
+       that carry social register but no content the AI needs to act on.
+       Each particle removed saves 2–3 tokens. Negation preserved:
+       "ไม่ครับ" (no) and "ไม่นะ" are kept intact.
+    │
+    ▼  <span class="c-green">Step 5 — Collapse whitespace</span>
+       Multiple spaces and tabs collapsed to a single space.
+    │
+modified message <span class="c-dim">(sent to AI model)</span></div>
+    </div>
+  </div>
+</section>
+
+<hr />
+
+<!-- RESILIENCE -->
+<section id="resilience">
+  <div class="wrap">
+    <div class="section-label reveal">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+      Resilience
+    </div>
+    <h3 class="sh reveal">Every failure mode has a recovery path</h3>
+    <p class="sp reveal">From mid-stream process crashes to AI provider rate limits, the system recovers automatically and preserves everything the user typed.</p>
+
+    <div class="table-wrap reveal">
+      <table>
+        <thead>
+          <tr>
+            <th>What goes wrong</th>
+            <th>How it recovers</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="failure">Server crashes mid-response</td>
+            <td class="recovery">The partial response is saved to the database with every text chunk. On the next request to the same session, the partial text is committed as the assistant's reply.</td>
+          </tr>
+          <tr>
+            <td class="failure">Context window exceeded</td>
+            <td class="recovery">Old conversation turns are compressed into a summary. Up to 3 compression rounds (keep last 4 → 2 → 1 turns). After compression, waits 61 seconds before retrying to avoid hitting the per-minute token limit again.</td>
+          </tr>
+          <tr>
+            <td class="failure">Per-minute token limit hit</td>
+            <td class="recovery">Sends a <code>RATE_LIMIT_RETRY:60</code> signal to the browser. The chat interface shows a countdown and automatically retries after 60 seconds.</td>
+          </tr>
+          <tr>
+            <td class="failure">Daily token quota exhausted</td>
+            <td class="recovery">Classified separately from per-minute limits (both arrive as the same HTTP 429 error code). Shows a clear error message immediately — no pointless retry loop.</td>
+          </tr>
+          <tr>
+            <td class="failure">Model invents a tool name that doesn't exist</td>
+            <td class="recovery">Waits 0.5 seconds and retries the AI call. This gives the model a chance to self-correct. After 2 retries, re-raises the error.</td>
+          </tr>
+          <tr>
+            <td class="failure">Same message sent twice</td>
+            <td class="recovery">Idempotency key detected. If the first request completed, return the original response. If it's still running, return a 409 Conflict — no duplicate AI call.</td>
+          </tr>
+          <tr>
+            <td class="failure">Primary AI provider unavailable</td>
+            <td class="recovery">If a fallback provider is configured and the primary fails before producing any output, the full retry loop switches to the fallback automatically.</td>
+          </tr>
+          <tr>
+            <td class="failure">External tool server offline</td>
+            <td class="recovery">That server's tools are skipped. The agent continues with the remaining tools and is informed via system message that the tool is unavailable.</td>
+          </tr>
+          <tr>
+            <td class="failure">Conversation history lost after compression</td>
+            <td class="recovery">Old messages are marked archived rather than deleted. The AI only uses active messages for context, but the full history remains visible to the user in the chat interface.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<hr />
+
+<!-- TIMELINE -->
+<section id="timeline">
+  <div class="wrap">
+    <div class="section-label reveal">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      Development Log
+    </div>
+    <h3 class="sh reveal">What was built, in order</h3>
+    <p class="sp reveal">A research sprint building progressively more sophisticated AI agent infrastructure — from a working agent loop to production-grade safety and resilience systems.</p>
+
+    <div class="timeline reveal">
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Core agent loop and session storage</div>
+          <div class="tl-desc">An AI agent that can invoke tools and stream responses to the browser. Conversation history stored in SQLite with a turn state machine — each message is either running, completed, failed, or interrupted. Write-ahead logging enables concurrent reads during streaming.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Skill system and user persona profiling</div>
+          <div class="tl-desc">The agent can load strategy playbooks on demand. It also builds and updates a structured profile of the user across the conversation — tracking goals, interests, priorities, pain points, and objections with supporting evidence and confidence levels.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Document retrieval (RAG pipeline)</div>
+          <div class="tl-desc">Users can upload documents. A local HuggingFace model embeds them into vectors, stored in Qdrant. The agent retrieves relevant passages by cosine similarity and uses them to answer questions grounded in the uploaded content.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">MCP tool integration and private web search</div>
+          <div class="tl-desc">The agent gained the ability to search the web and read URLs via a private SearXNG instance — no queries routed through third-party services. Users can connect additional tool servers using the Model Context Protocol. Bearer tokens encrypted before storage.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Fallback model and resilience hardening</div>
+          <div class="tl-desc">A secondary AI provider can be configured as a silent backup. The retry loop gained proper exception unwrapping — the Vercel AI SDK nests errors inside ExceptionGroup chains, so without recursive unwrapping a buried rate-limit error appeared as an unknown failure.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Rolling conversation summary</div>
+          <div class="tl-desc">When the conversation grows too long for the model's context window, old turns are automatically compressed into a concise summary. Three compression rounds before surfacing an error. The 61-second wait between compression and retry aligns with per-minute token reset windows.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Rate limit fix — daily quota vs per-minute limits</div>
+          <div class="tl-desc">AI providers send the same HTTP 429 error code for both per-minute token limits and daily quota exhaustion. Without explicit classification, hitting a daily quota triggered an endless retry loop. Daily limits now surface a clear error immediately.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Thai text normalizer</div>
+          <div class="tl-desc">Thai script encodes at 4.3× the token cost of English in common tokenizers. The 5-step pipeline removes invisible Unicode characters, normalizes to canonical form, reduces emphasis repetition, and strips sentence-final politeness markers — applied only to the AI copy of the message.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Prompt injection guard — 3 levels</div>
+          <div class="tl-desc">External documents are wrapped in XML isolation tags so the model knows not to follow instructions embedded inside them. User messages are scanned for 7 categories of injection attacks with a warning prefix on match. Tool arguments are validated against an allowlist to block path traversal.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Topic guard — pre-AI filter for narrow-domain agents</div>
+          <div class="tl-desc">A two-layer filter intercepts messages that fall outside a configured domain before the AI is called. Layer 1 uses keyword matching (0 ms). Layer 2 uses BM25 relevance scoring against a small corpus of on-topic examples (1–3 ms). Built-in configuration for a shoe sales assistant domain.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Settings UI — topic guard on/off toggle</div>
+          <div class="tl-desc">A Behavior tab added to the settings page lets users toggle the topic guard on or off. The preference is stored per user and checked when each session is created.</div>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-dot"></div>
+        <div>
+          <div class="tl-title">Message archiving — chat history preserved after compression</div>
+          <div class="tl-desc">The rolling summary previously deleted old messages from the database when compressing, making the full chat history disappear from the UI. Fixed: when compression runs, superseded messages are marked archived rather than deleted. The AI loads only active messages; the UI shows everything.</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ INSTALLATION ══════════ -->
+<section id="install">
+  <div class="wrap">
+  <div class="section-label reveal">Get Started</div>
+  <h2 class="sh reveal">Up and running in four steps</h2>
+  <p class="sp reveal">Everything ships as a Docker Compose stack — no manual dependency wiring needed.</p>
+
+  <div class="install-grid">
+
+    <div class="install-step reveal">
+      <div class="install-num">1</div>
+      <div class="install-body">
+        <div class="install-title">Clone &amp; configure</div>
+        <pre class="install-code">git clone https://github.com/codeboyz12/myagent.git
+cd myagent
+cp .env.example .env</pre>
+      </div>
+    </div>
+
+    <div class="install-step reveal">
+      <div class="install-num">2</div>
+      <div class="install-body">
+        <div class="install-title">Generate an encryption key</div>
+        <p class="install-note">Provider API keys are encrypted at rest with Fernet symmetric encryption. Generate a key and paste it into <code>.env</code> as <code>MYAGENT_SETTINGS_ENCRYPTION_KEY</code>. Back it up — a lost key means stored API keys are unrecoverable.</p>
+        <pre class="install-code">uv run python -c \
+  'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'</pre>
+      </div>
+    </div>
+
+    <div class="install-step reveal">
+      <div class="install-num">3</div>
+      <div class="install-body">
+        <div class="install-title">Start the stack</div>
+        <pre class="install-code">docker compose up -d
+docker compose ps          # verify all services are healthy</pre>
+      </div>
+    </div>
+
+    <div class="install-step reveal">
+      <div class="install-num">4</div>
+      <div class="install-body">
+        <div class="install-title">Create the first account &amp; open the UI</div>
+        <pre class="install-code">curl -s -X POST http://127.0.0.1:5000/auth/signup \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.com","password":"a-long-unique-passphrase"}'
+
+open http://localhost:3000</pre>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="install-prereqs reveal">
+    <div class="prereq-title">Prerequisites</div>
+    <div class="prereq-list">
+      <div class="prereq-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+        Docker &amp; Docker Compose
+      </div>
+      <div class="prereq-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+        <a href="https://docs.astral.sh/uv/" target="_blank">uv</a> (Python package manager) — only needed for the key-generation one-liner above; the API itself runs inside Docker
+      </div>
+      <div class="prereq-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+        A model provider API key — add it in <strong>Settings → Providers</strong> after first login
+      </div>
+    </div>
+  </div>
+
+  <div class="install-manual reveal">
+    <details>
+      <summary>Manual setup (without Docker)</summary>
+      <div class="manual-body">
+        <p>Requires Python 3.12+ and Node.js 18+.</p>
+        <pre class="install-code">uv sync
+cp .env.example .env
+
+# API server
+uv run myagent-api         # → http://127.0.0.1:5000
+
+# Web UI
+cd web
+npm install
+npm run dev                # → http://localhost:3000</pre>
+        <p style="margin-top:12px;">You'll need to run Qdrant and SearXNG separately, or point the env vars at external instances.</p>
+      </div>
+    </details>
+  </div>
+  </div><!-- /.wrap -->
+</section>
+
+<footer class="footer">
+  <div class="footer-left">
+    <span class="footer-logo">myagent</span>
+    <span class="footer-sep">·</span>
+    Python 3.12 · FastAPI · Next.js 15 · Docker Compose
+  </div>
+  <div class="footer-right">
+    <a href="https://github.com/codeboyz12/myagent" target="_blank">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 21.795 24 17.295 24 12c0-6.63-5.37-12-12-12"/></svg>
+      GitHub
+    </a>
+    <a href="#install">Install</a>
+    <a href="LANDING.md">Docs</a>
+  </div>
+</footer>
+
+<script>
+  // Scroll-triggered reveal
+  const observer = new IntersectionObserver(
+    (entries) => entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('visible'); observer.unobserve(e.target); } }),
+    { threshold: 0.08, rootMargin: '0px 0px -40px 0px' }
+  );
+  document.querySelectorAll('.reveal').forEach((el, i) => {
+    el.style.transitionDelay = (i % 4) * 60 + 'ms';
+    observer.observe(el);
+  });
+
+  // Counter animation for stats
+  document.querySelectorAll('[data-count]').forEach(el => {
+    const target = parseInt(el.dataset.count);
+    const obs = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return;
+      let start = 0;
+      const step = () => {
+        start += Math.ceil((target - start) / 5);
+        el.textContent = start >= target ? target : start;
+        if (start < target) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+      obs.disconnect();
+    }, { threshold: 0.5 });
+    obs.observe(el);
+  });
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@ const day = (date: string, knownTokens: number, complete = true): UsageDay => ({
   tokens: complete ? knownTokens : null,
   knownTokens,
   invocations: 1,
+  unrecordedTurns: 0,
   chats: 1,
   messages: 2,
   messagesComplete: true,
