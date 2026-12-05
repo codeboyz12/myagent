@@ -74,6 +74,7 @@ attempt 0..7:
     except:
         ├─ tool hallucination      → sleep 0.5s, retry (max 2×)
         ├─ daily quota (TPD)       → surface error, no retry
+        ├─ OTPM (output tokens/min)→ surface error immediately, no retry
         ├─ context too large (413) → rolling summary, 61s wait, retry
         ├─ rate limit (429 TPM)    → raise RATE_LIMIT_RETRY:60
         └─ anything else           → unwrap ExceptionGroup, re-raise
@@ -150,6 +151,11 @@ Skills are markdown playbooks the agent loads on demand. The LLM decides which s
 | `human-chat` | Switch to natural, concise conversational style (rules injected at startup — zero per-turn token cost) |
 | `openui-interface` | Generate interactive HTML/CSS/JS views inline when visual output is more useful than text |
 | `shoe-sales` | Domain-specific playbook for a sales agent scoped to footwear |
+| `ethical-closing` | Help a hesitant user narrow down options and take a low-commitment next step without pressure or fake urgency |
+| `evidence-social-proof` | Build grounded confidence using verifiable specifications and documented performance traits |
+| `needs-based-cross-sell` | Recommend complementary items only when they directly solve a stated user problem or gap |
+| `risk-reversal` | Reduce decision anxiety by clarifying warranties, return terms, sizing guidance, and honest limitations |
+| `value-framing` | Frame long-term value and cost-per-use using documented product durability and intended use cases |
 
 Custom skills can be injected via the agent library settings API — disk skills are bypassed entirely when a library is configured.
 
@@ -206,12 +212,20 @@ user message
      ▼ 0 ms
 Layer 1 — Regex hard-block
   Keyword patterns in Thai + English (coding, math, weather, medical, politics, cooking).
-  Shoe-context override: cross-topic queries like "รองเท้าวิ่งเหมาะกับสภาพอากาศแบบไหน" pass through.
+  Shoe-context override: cross-topic queries pass through.
      │ pass
-     ▼ 1–3 ms
+     ▼
+Greeting bypass — matches Thai/English greetings + sentence-final particles
+  → pass immediately (BM25 score = 0 for greetings; blocking them breaks conversation)
+     │ not a greeting
+     ▼
+Topic momentum — if last turn passed and message < 5 tokens
+  → pass (short follow-up replies like "ใส่ทั่วไป" don't carry domain signal)
+     │ not a short follow-up
+     ▼ 1–5 ms
 Layer 2 — BM25 relevance score
-  Custom Thai/English tokeniser (ASCII words + Thai character bigrams, no PyThaiNLP dependency).
-  Score against ~40 on-topic corpus examples. Below threshold → reject.
+  PyThaiNLP newmm word segmenter (word-level, not character bigrams).
+  Score against 72 on-topic corpus examples. Threshold 3.5. Below → reject.
      │ pass
      ▼
   LLM call proceeds
@@ -311,6 +325,8 @@ All user-configurable state lives in two tables (`user_settings`, `user_secrets`
 
 Provider `/models` responses are cached in-process for 180 seconds per `(base_url, sha256(api_key))` to avoid redundant discovery calls.
 
+**Model Controls.** Per-model UI knobs inject extra parameters (`max_tokens`, `temperature`, etc.) into every request. Two control types: `select` (dropdown from a fixed options list) and `number` (free integer input). Number controls display the current value in the composer footer — clicking navigates to the provider settings dialog for editing.
+
 ---
 
 ## Numbers
@@ -326,8 +342,9 @@ Provider `/models` responses are cached in-process for 180 seconds per `(base_ur
 | Model catalog cache TTL | 180 seconds |
 | Auth token TTL | 24 hours |
 | Password hash iterations | 600,000 (PBKDF2-HMAC-SHA256) |
-| Skills shipped | 8 |
-| Topic guard corpus | ~40 Thai + English on-topic examples |
+| Skills shipped | 13 |
+| Topic guard corpus | 72 Thai + English on-topic examples |
+| Topic guard BM25 threshold | 3.5 |
 | Injection patterns | 7 categories |
 
 ---
@@ -351,7 +368,11 @@ A chronological feature log:
 | Thai normalizer | 5-step NFC + particle stripping pipeline; env flag; negation guard |
 | Injection guard | 3-level defence: XML isolation · heuristic scan · argument allowlist |
 | Topic guard | 2-layer pre-LLM filter: regex hard-block + BM25 relevance scoring |
+| Topic guard upgrade | PyThaiNLP newmm tokenizer · 72-entry corpus · greeting bypass · topic momentum for short follow-ups |
+| OTPM handling | Output-tokens-per-minute errors classified separately — surface immediately, no retry loop |
+| Model controls | Per-model parameter knobs (select + number types); number type shows value in footer with deep-link to settings |
 | Shoe-sales skill | Domain-specific sales playbook wired to topic guard |
+| Persuasion skills (5) | ethical-closing · evidence-social-proof · needs-based-cross-sell · risk-reversal · value-framing |
 | Settings UI | Behavior tab with topic guard on/off toggle, persisted per user |
 
 ---
