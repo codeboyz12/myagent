@@ -25,7 +25,6 @@ type ConversationMessagesProps = {
   messages: UIMessage[];
   busy: boolean;
   onOpenUIAction: (event: ActionEvent) => void;
-  onRegenerate: () => void;
 };
 
 function getTurnUsage(message: UIMessage): TurnUsage | null {
@@ -37,7 +36,7 @@ function getTurnUsage(message: UIMessage): TurnUsage | null {
   return null;
 }
 
-export function ConversationMessages({ messages, busy, onOpenUIAction, onRegenerate }: ConversationMessagesProps) {
+export function ConversationMessages({ messages, busy, onOpenUIAction }: ConversationMessagesProps) {
   const latestAssistant = [...messages].reverse().find((message) => message.role === "assistant");
   const latestAssistantActivities = latestAssistant
     ? projectMessageTimeline(latestAssistant).flatMap((part) => part.type === "tool-activities" ? part.activities : [])
@@ -65,8 +64,6 @@ export function ConversationMessages({ messages, busy, onOpenUIAction, onRegener
                     message={message}
                     isStreaming={busy && index === messages.length - 1}
                     onOpenUIAction={onOpenUIAction}
-                    canRegenerate={!busy && index === messages.length - 1 && message.role === "assistant"}
-                    onRegenerate={onRegenerate}
                   />
                 ))}
                 {busy && !latestAssistantActivities.some((activity) => activity.status === "running") && (
@@ -89,14 +86,10 @@ const ConversationMessage = memo(function ConversationMessage({
   message,
   isStreaming,
   onOpenUIAction,
-  canRegenerate,
-  onRegenerate,
 }: {
   message: UIMessage;
   isStreaming: boolean;
   onOpenUIAction: (event: ActionEvent) => void;
-  canRegenerate: boolean;
-  onRegenerate: () => void;
 }) {
   const isUser = message.role === "user";
   const timeline = projectMessageTimeline(message);
@@ -140,7 +133,6 @@ const ConversationMessage = memo(function ConversationMessage({
               In {usage.input_tokens.toLocaleString()} · Out {usage.output_tokens.toLocaleString()} · {usage.tokens_per_second.toLocaleString()} tok/s
             </div>
           )}
-          {!isUser && canRegenerate && <button type="button" className="mt-2 text-xs text-muted-foreground underline" onClick={onRegenerate}>Regenerate response</button>}
         </MessageContent>
       </Message>
     </MessageScrollerItem>

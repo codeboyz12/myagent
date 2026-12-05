@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useModelSettings } from "@/hooks/use-model-settings";
 import { ModelSettingsControls } from "./model-settings-controls";
-import { randomUUID } from "@/lib/uuid";
 
 export { ChatWelcome } from "./chat-welcome";
 
@@ -83,16 +82,13 @@ function SessionChat({ sessionId }: { sessionId: string }) {
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        prepareSendMessagesRequest: ({ id, messages, trigger }) => {
-          const latest = trigger === "regenerate-message"
-            ? [...messages].reverse().find((message) => message.role === "user")
-            : messages.at(-1);
+        prepareSendMessagesRequest: ({ id, messages }) => {
+          const latest = messages.at(-1);
           return {
             body: {
               sessionId: id,
               content: getMessageText(latest),
-              messageId: trigger === "regenerate-message" ? randomUUID() : latest?.id,
-              regeneratePrevious: trigger === "regenerate-message",
+              messageId: latest?.id,
               modelId: requestSettings.current.modelId,
               reasoningEffort: requestSettings.current.effort,
               modelControls: requestSettings.current.modelControls,
@@ -107,7 +103,7 @@ function SessionChat({ sessionId }: { sessionId: string }) {
   const rateLimitRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRetryText = useRef<string | null>(null);
 
-  const { messages, sendMessage, regenerate, stop, status, error, setMessages, clearError } =
+  const { messages, sendMessage, stop, status, error, setMessages, clearError } =
     useChat({
       id: sessionId,
       transport,
@@ -321,7 +317,6 @@ function SessionChat({ sessionId }: { sessionId: string }) {
             messages={messages}
             busy={busy}
             onOpenUIAction={sendOpenUIAction}
-            onRegenerate={() => void regenerate()}
           />
 
           {statusMessage && (

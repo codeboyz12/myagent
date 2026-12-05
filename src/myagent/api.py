@@ -2002,20 +2002,20 @@ def create_app(
             key = day.isoformat()
             events = usage_by_day.get(key, [])
             turns = turns_by_day.get(key, [])
-            missing_turns = sum(row["id"] not in metered_turn_ids for row in turns)
-            expected = len(events) + missing_turns
+            unrecorded_turns = sum(row["id"] not in metered_turn_ids for row in turns)
             known = all(row["input_tokens"] is not None and row["output_tokens"] is not None for row in events)
             tokens = sum((row["input_tokens"] or 0) + (row["output_tokens"] or 0) for row in events)
             daily.append({
                 "date": key,
-                "tokens": tokens if known and expected == len(events) else None,
+                "tokens": tokens if known and unrecorded_turns == 0 else None,
                 "knownTokens": tokens,
                 "invocations": len(events),
+                "unrecordedTurns": unrecorded_turns,
                 "chats": len({row["session_id"] for row in turns}),
                 "messages": sum((row["user_message_count"] or 0) + (row["assistant_message_count"] or 0) for row in turns),
                 "messagesComplete": all(row["user_message_count"] is not None and row["assistant_message_count"] is not None for row in turns),
                 "active": bool(turns),
-                "complete": expected == len(events) and known,
+                "complete": unrecorded_turns == 0 and known,
             })
 
         active_days = [item["date"] for item in daily if item["active"]]
@@ -2041,8 +2041,8 @@ def create_app(
             (row["input_tokens"] or 0) + (row["output_tokens"] or 0)
             for row in usage_rows
         )
-        expected_total = len(usage_rows) + max(0, len(turn_rows) - len({row["turn_id"] for row in usage_rows}))
-        complete_total = expected_total == len(usage_rows) and all(
+        unrecorded_turns = sum(row["id"] not in metered_turn_ids for row in turn_rows)
+        complete_total = unrecorded_turns == 0 and all(
             row["input_tokens"] is not None and row["output_tokens"] is not None
             for row in usage_rows
         )
@@ -2133,6 +2133,7 @@ def create_app(
             "from": start_day.isoformat(), "to": end_day.isoformat(), "timezone": timezone_name,
             "overview": {
                 "totalTokens": known_total if complete_total else None,
+                "knownTokens": known_total,
                 "highestDailyTokens": highest_complete,
                 "highestDailyComplete": all(
                     row["complete"] for row in daily if row["active"]
@@ -2145,7 +2146,8 @@ def create_app(
             },
             "tokenCoverage": {
                 "knownInvocations": sum(1 for row in usage_rows if row["input_tokens"] is not None and row["output_tokens"] is not None),
-                "invocations": expected_total,
+                "invocations": len(usage_rows),
+                "unrecordedTurns": unrecorded_turns,
                 "complete": complete_total,
             },
             "messageCoverage": {"complete": messages_complete},

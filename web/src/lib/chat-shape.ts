@@ -112,7 +112,6 @@ export const chatRequestSchema = z.object({
   modelId: z.string().min(1).max(256).nullable().optional(),
   reasoningEffort: z.enum(["default", "low", "medium", "high"]).nullable().optional(),
   modelControls: z.record(z.string(), z.string().nullable()).optional(),
-  regeneratePrevious: z.boolean().optional(),
 });
 
 export type SessionSummary = z.infer<typeof sessionSummarySchema>;
