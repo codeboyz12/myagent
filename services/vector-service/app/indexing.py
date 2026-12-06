@@ -14,6 +14,7 @@ import httpx
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from app.chunking import split_text
 from app.embedding import MODEL_NAME, embed_documents
 
 
@@ -21,8 +22,6 @@ QDRANT_URL = os.getenv("QDRANT_URL", "http://qdrant:6333")
 COLLECTION = "documents"
 MAX_FILE_BYTES = 20 * 1024 * 1024
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".txt", ".md"}
-CHUNK_SIZE = 1200
-CHUNK_OVERLAP = 150
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 NAMESPACE = uuid.UUID("13aeb868-040d-4bda-8e95-760c9597b957")
 
@@ -100,25 +99,6 @@ def _extract_text(filename: str, contents: bytes) -> str:
     raise ValueError("This file type is not supported.")
 
 
-def _chunks(text: str) -> list[str]:
-    normalized = re.sub(r"\s+", " ", text).strip()
-    chunks: list[str] = []
-    start = 0
-    while start < len(normalized):
-        end = min(start + CHUNK_SIZE, len(normalized))
-        if end < len(normalized):
-            boundary = normalized.rfind(" ", start + CHUNK_SIZE // 2, end)
-            if boundary > start:
-                end = boundary
-        chunk = normalized[start:end].strip()
-        if chunk:
-            chunks.append(chunk)
-        if end >= len(normalized):
-            break
-        start = max(start + 1, end - CHUNK_OVERLAP)
-    return chunks
-
-
 def _ensure_collection(client: httpx.Client, vector_size: int) -> None:
     response = client.get(f"{QDRANT_URL}/collections/{COLLECTION}")
     if response.status_code == 404:
@@ -148,7 +128,7 @@ def index_uploaded_file(filename: str, contents: bytes) -> dict[str, int | str]:
         raise
     except (UnicodeDecodeError, zipfile.BadZipFile, ElementTree.ParseError, PdfReadError) as error:
         raise ValueError("This file could not be read. Check that it is a valid, unprotected document.") from error
-    chunks = _chunks(text)
+    chunks = split_text(text)
     if not chunks:
         raise ValueError("No searchable text could be extracted from this file.")
 

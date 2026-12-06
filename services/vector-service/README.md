@@ -84,6 +84,12 @@ Invoke-RestMethod -Uri "http://localhost:8000/health"
 | query | คำถาม ความยาว 1–1000 ตัวอักษร ห้ามเป็นช่องว่างล้วน |
 | top_k | จำนวนผลลัพธ์สูงสุด 1–20 ค่าเริ่มต้น 3 |
 | score_threshold | คะแนนขั้นต่ำ -1 ถึง 1 ไม่บังคับระบุ ค่าเริ่มต้นไม่กรองคะแนน |
+| catalog_only | คืนผลคะแนนสูงสุดหนึ่งรายการต่อ `metadata.product_id` |
+| max_price | ราคาเพดานแบบรวมค่าขอบ กรองจาก `metadata.price` ก่อนจัดอันดับ |
+| product_category | ชื่อหมวดตรงกับค่าใน `metadata.category` |
+
+การระบุ `max_price` หรือ `product_category` จะเปิดการจัดกลุ่มตามรุ่นด้วย
+และจะคืน `results: []` เมื่อไม่มีสินค้าที่ตรงตัวกรอง
 
 ตัวอย่างเรียกจาก PowerShell:
 
@@ -194,9 +200,35 @@ docker compose exec api python -m app.seed
 - ตัวกรองคะแนนไม่รับประกันว่าจะปฏิเสธคำถามนอกเรื่องได้ทั้งหมด
 - การค้นด้วยความหมายไม่ได้รับประกันเงื่อนไขราคาและสต็อก
   เงื่อนไขเหล่านี้ควรตรวจจากข้อมูลเอกสารโดยตรง
-- ข้อความยาวเกินขีดจำกัดของโมเดลอาจถูกตัด
-  ยังไม่มีระบบแบ่งเอกสารยาวเป็น chunks
+- ข้อมูลจาก seed และไฟล์อัปโหลดใหม่แบ่งเป็น chunk ละไม่เกิน 200 ตัวอักษร
+  โดยมีช่วงซ้อนกันประมาณ 30 ตัวอักษร ไฟล์ที่อัปโหลดไว้ก่อนหน้านี้จะยังใช้ chunks เดิม
 - ข้อมูลเอกสารใน repository เป็นข้อมูลสมมติสำหรับทดสอบ
+
+## ประเมิน retrieval แยกจาก MyAgent
+
+สคริปต์ `evaluate_retrieval.py` ใช้ข้อมูลรองเท้าและคำถามชุดเดียวกันเปรียบเทียบ
+หนึ่ง chunk ต่อรุ่นกับวิธีแบ่ง chunk ปัจจุบัน ผลอันดับนับหนึ่งครั้งต่อรุ่น
+สคริปต์สร้างสอง collections สำหรับแต่ละรอบและพิมพ์คะแนนรายข้อกับคะแนนเฉลี่ย
+
+รันจาก root ของ repository หลัง build Vector Service และรัน seed อย่างน้อยหนึ่งครั้ง
+ด้วย `docker compose exec -T vector-service python -m app.seed` เพื่อให้ embedding model
+อยู่ใน volume ชื่อ `myagent_model_cache`
+
+```powershell
+docker network create --internal myagent-retrieval-eval
+docker run -d --name myagent-eval-qdrant --network myagent-retrieval-eval qdrant/qdrant:v1.15.1
+
+$vectorService = (Resolve-Path 'services/vector-service').Path
+docker run --rm --network myagent-retrieval-eval `
+  -e HF_HUB_OFFLINE=1 -e HF_HOME=/models `
+  -v myagent_model_cache:/models:ro -v "${vectorService}:/evaluation:ro" `
+  -w /evaluation myagent-vector-service python -B evaluate_retrieval.py `
+  --qdrant-url http://myagent-eval-qdrant:6333
+```
+
+สร้าง network และ container เฉพาะครั้งแรก ใช้ `docker start myagent-eval-qdrant`
+หาก container ถูกหยุดไว้ ค่า threshold ในรายงานใช้ทดสอบการรับหรือปฏิเสธทั้งคำถาม
+และเวลา query วัดเฉพาะการเรียก Qdrant
 
 ## หยุดและตรวจสอบระบบ
 
