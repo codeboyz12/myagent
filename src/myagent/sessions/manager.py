@@ -504,8 +504,15 @@ class SessionManager:
                 system_msgs = [m for m in current_messages if m.role == "system"]
                 conv_msgs = [m for m in current_messages if m.role != "system"]
                 keep = min(keep_count, len(conv_msgs))
-                to_summarize = conv_msgs[: len(conv_msgs) - keep]
-                recent = conv_msgs[len(conv_msgs) - keep :]
+                split = len(conv_msgs) - keep
+                # Walk split forward until recent starts on a user message.
+                # Cutting mid-turn (e.g. keeping tool/assistant without the
+                # preceding user) leaves orphaned messages the LLM can't
+                # interpret, causing it to re-call tools it already ran.
+                while split < len(conv_msgs) and conv_msgs[split].role != "user":
+                    split += 1
+                to_summarize = conv_msgs[:split]
+                recent = conv_msgs[split:]
 
                 if not to_summarize:
                     # Nothing left to summarize — just return system msgs + last message.
