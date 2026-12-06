@@ -9,10 +9,24 @@ from myagent.tools.injection_guard import wrap_external_content
 VECTOR_SERVICE_URL = os.getenv("VECTOR_SERVICE_URL", "http://localhost:8000")
 
 
-async def retrieve_documents(query: str, top_k: int = 3, score_threshold: float | None = None) -> str:
+async def retrieve_documents(
+    query: str,
+    top_k: int = 3,
+    score_threshold: float | None = None,
+    catalog_only: bool = False,
+    max_price: float | None = None,
+    product_category: str | None = None,
+) -> str:
     payload: dict = {"query": query, "top_k": top_k}
     if score_threshold is not None:
         payload["score_threshold"] = score_threshold
+
+    if catalog_only:
+        payload["catalog_only"] = True
+    if max_price is not None:
+        payload["max_price"] = max_price
+    if product_category is not None:
+        payload["product_category"] = product_category
 
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:

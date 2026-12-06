@@ -20,6 +20,10 @@ class RetrieveRequest(BaseModel):
     top_k: int = Field(default=3, ge=1, le=20)
     score_threshold: float | None = Field(default=None, ge=-1.0, le=1.0)
 
+    catalog_only: bool = False
+    max_price: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    product_category: str | None = Field(default=None, min_length=1, max_length=100)
+
     @field_validator("query")
     @classmethod
     def validate_query(cls, value: str) -> str:
@@ -80,17 +84,33 @@ async def upload_document(file: UploadFile = File(...)):
 def retrieve(request: RetrieveRequest):
     vector = embed_query(request.query)
 
+    grouped = request.catalog_only or request.max_price is not None or request.product_category is not None
+    endpoint = "query/groups" if grouped else "query"
+    payload: dict[str, Any] = {
+        "query": vector,
+        "limit": request.top_k,
+        "score_threshold": request.score_threshold,
+        "with_payload": True,
+        "with_vector": False,
+    }
+    if grouped:
+        conditions = []
+        if request.max_price is not None:
+            conditions.append({"key": "metadata.price", "range": {"lte": request.max_price}})
+        if request.product_category is not None:
+            conditions.append({
+                "key": "metadata.category",
+                "match": {"value": request.product_category},
+            })
+        payload.update(group_by="metadata.product_id", group_size=1)
+        if conditions:
+            payload["filter"] = {"must": conditions}
+
     try:
         with httpx.Client(timeout=30.0) as client:
             response = client.post(
-                f"{QDRANT_URL}/collections/{COLLECTION}/points/query",
-                json={
-                    "query": vector,
-                    "limit": request.top_k,
-                    "score_threshold": request.score_threshold,
-                    "with_payload": True,
-                    "with_vector": False,
-                },
+                f"{QDRANT_URL}/collections/{COLLECTION}/points/{endpoint}",
+                json=payload,
             )
             response.raise_for_status()
 
@@ -112,7 +132,8 @@ def retrieve(request: RetrieveRequest):
             detail="Cannot connect to Qdrant",
         ) from exc
 
-    points = response.json()["result"]["points"]
+    result = response.json()["result"]
+    points = [group["hits"][0] for group in result["groups"]] if grouped else result["points"]
 
     return RetrieveResponse(
         query=request.query,

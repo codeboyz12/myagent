@@ -96,10 +96,24 @@ def get_agent_tools(context: ToolContext) -> list[ai.AgentTool]:
         )
 
     @ai.tool
-    async def retrieve_documents(query: str, top_k: int = 3, score_threshold: float | None = None) -> str:
-        """Search for relevant documents from the vector store using semantic similarity."""
+    async def retrieve_documents(
+        query: str,
+        top_k: int = 3,
+        score_threshold: float | None = None,
+        catalog_only: bool = False,
+        max_price: float | None = None,
+        product_category: str | None = None,
+    ) -> str:
+        """Search documents. Use catalog_only for one result per product, max_price for an inclusive price cap, and product_category for an exact catalog category."""
         try:
-            return await _retrieve_documents(query=query, top_k=top_k, score_threshold=score_threshold)
+            return await _retrieve_documents(
+                query=query,
+                top_k=top_k,
+                score_threshold=score_threshold,
+                catalog_only=catalog_only,
+                max_price=max_price,
+                product_category=product_category,
+            )
         except Exception as error:
             return f"Tool execution error: {error}"
 
