@@ -298,6 +298,8 @@ _THAI_STOPWORDS = frozenset([
     "แล้ว", "ก็", "แต่", "และ", "หรือ", "ที่", "ใน", "ของ", "กัน", "จาก",
     # Generic verbs / pronouns that add no domain signal
     "ช่วย", "ทำ", "คุณ", "เป็น", "ใคร", "อะไร", "บ้าง", "ได้", "มา", "ไป",
+    # Common auxiliary verbs / prepositions with no domain signal
+    "ให้", "ต้อง", "จะ", "ว่า", "คือ", "ตาม", "เพื่อ",
 ])
 
 
