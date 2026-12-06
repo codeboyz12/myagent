@@ -155,6 +155,17 @@ _SHOE_ON_TOPIC_CORPUS: list[str] = [
     "general use, budget friendly",
     "casual wear, low budget",
     "everyday use, affordable",
+    # Catalog / inventory discovery — "what do you sell / have"
+    "ขายไรบ้าง",
+    "มีอะไรขายบ้าง",
+    "ขายรองเท้าอะไรบ้าง",
+    "สินค้ามีอะไรบ้าง",
+    "มีสินค้าอะไรบ้าง",
+    "รองเท้ามีรุ่นอะไรบ้าง",
+    "แนะนำสินค้าให้หน่อย",
+    "What do you sell?",
+    "What products do you have?",
+    "Show me what you have",
 ]
 
 SHOE_SALES_GUARD = TopicGuardConfig(
@@ -238,6 +249,9 @@ class TopicGuard:
         )
 
     def _layer2(self, text: str) -> GuardResult:
+        # Explicit shoe vocabulary is sufficient evidence — skip BM25.
+        if _has_shoe_context(text):
+            return GuardResult(passed=True)
         tokens = _tokenize(text)
         if not tokens:
             return GuardResult(
